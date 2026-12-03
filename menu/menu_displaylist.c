@@ -3658,7 +3658,7 @@ static int menu_displaylist_parse_load_content_settings(
 #ifdef __WINRT__
       /* Game Vault: back to Game Vault first, above Resume (owner 2026-11-23). RetroArch's own quit: the game's
        * saves are written, then uwp_main.cpp opens Game Vault (launchOnExit "gamevault:") */
-      if (menu_entries_append(list, "Return to Game Vault",
+      if (menu_entries_append(list, gv_text(0),
             msg_hash_to_str(MENU_ENUM_LABEL_QUIT_RETROARCH),
             MENU_ENUM_LABEL_QUIT_RETROARCH,
             MENU_SETTING_ACTION, 0, 0, NULL))
@@ -3687,7 +3687,12 @@ static int menu_displaylist_parse_load_content_settings(
             {
                if (!string_is_equal(shader->parameters[i].id, "GV_SHARPNESS"))
                   continue;
-               if (menu_entries_append(list, "Sharpness (FSR)",
+               if (menu_entries_append(list,
+#ifdef __WINRT__
+                     gv_text(2),
+#else
+                     "Sharpness (FSR)",
+#endif
                      msg_hash_to_str(MENU_ENUM_LABEL_SHADER_PARAMETERS_ENTRY),
                      MENU_ENUM_LABEL_SHADER_PARAMETERS_ENTRY,
                      MENU_SETTINGS_SHADER_PARAMETER_0 + i, 0, 0, NULL))

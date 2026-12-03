@@ -450,7 +450,7 @@ static int action_bind_sublabel_quit_retroarch(file_list_t* list,
    bool save_on_exit    = settings->bools.config_save_on_exit;
 #ifdef __WINRT__
    /* Game Vault: quitting here opens Game Vault again (Quick Menu "Return to Game Vault", main menu Quit) */
-   strlcpy(s, "Close the game and go back to Game Vault.", len);
+   strlcpy(s, gv_text(1), len);
    return 1;
 #endif
    if (save_on_exit)

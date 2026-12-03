@@ -519,9 +519,44 @@ static const msg_hash_strtab_t *msg_hash_lang_strtab(unsigned lang)
 }
 #endif
 
+#ifdef __WINRT__
+/* Game Vault: its own menu rows in the player's language (Game Vault's 6: en, pt-BR, es, fr, de, it).
+ * id 0 = "Return to Game Vault", 1 = its sublabel, 2 = the FSR sharpness row */
+const char *gv_text(unsigned id)
+{
+   static const char *const t[3][6] = {
+      {"Return to Game Vault", "Voltar ao Game Vault", "Volver a Game Vault",
+       "Retour \xC3\xA0 Game Vault", "Zur\xC3\xBC" "ck zu Game Vault", "Torna a Game Vault"},
+      {"Close the game and go back to Game Vault.", "Fecha o jogo e volta ao Game Vault.",
+       "Cierra el juego y vuelve a Game Vault.", "Ferme le jeu et revient \xC3\xA0 Game Vault.",
+       "Schlie\xC3\x9Ft das Spiel und kehrt zu Game Vault zur\xC3\xBC" "ck.", "Chiude il gioco e torna a Game Vault."},
+      {"Sharpness (FSR)", "Nitidez (FSR)", "Nitidez (FSR)", "Nettet\xC3\xA9 (FSR)", "Sch\xC3\xA4rfe (FSR)", "Nitidezza (FSR)"},
+   };
+   unsigned l = 0;
+   if (id > 2)
+      id = 0;
+   switch (uint_user_language)
+   {
+      case RETRO_LANGUAGE_PORTUGUESE_BRAZIL:
+      case RETRO_LANGUAGE_PORTUGUESE_PORTUGAL: l = 1; break;
+      case RETRO_LANGUAGE_SPANISH:             l = 2; break;
+      case RETRO_LANGUAGE_FRENCH:              l = 3; break;
+      case RETRO_LANGUAGE_GERMAN:              l = 4; break;
+      case RETRO_LANGUAGE_ITALIAN:             l = 5; break;
+      default: break;
+   }
+   return t[id][l];
+}
+#endif
+
 const char *msg_hash_to_str(enum msg_hash_enums msg)
 {
    const char *ret = NULL;
+
+#ifdef __WINRT__
+   if (msg == MENU_ENUM_LABEL_VALUE_QUIT_RETROARCH)
+      return gv_text(0);
+#endif
 
 #ifdef HAVE_LANGEXTRA
    {

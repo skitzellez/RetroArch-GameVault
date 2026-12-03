@@ -39,6 +39,7 @@ int16_t uwp_mouse_state(unsigned port, unsigned id, bool screen);
 int16_t uwp_pointer_state(unsigned idx, unsigned id, bool screen);
 const char* uwp_get_cpu_model_name(void);
 enum retro_language uwp_get_language(void);
+int uwp_gv_language(void);   /* Game Vault's language, -1 = none (uwp_main.cpp) */
 
 void uwp_fill_installed_core_packages(struct string_list *list);
 

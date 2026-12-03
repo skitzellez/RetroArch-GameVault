@@ -7096,6 +7096,11 @@ static bool config_load_file(global_t *global,
 
    if (!config_get_entry(conf, "user_language"))
       msg_hash_set_uint(MSG_HASH_USER_LANGUAGE, frontend_driver_get_user_language());
+#ifdef __WINRT__
+   /* Game Vault: the menus always follow the language the player chose in Game Vault */
+   if (uwp_gv_language() >= 0)
+      msg_hash_set_uint(MSG_HASH_USER_LANGUAGE, (unsigned)uwp_gv_language());
+#endif
 
    /* If GameMode is enabled in the config but libgamemode is not
     * available, warn once. Do NOT clear the setting: that would

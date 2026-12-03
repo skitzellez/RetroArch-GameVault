@@ -2497,8 +2497,44 @@ extern "C" {
       Launcher::LaunchUriAsync(Uri(L"ms-settings:privacy-broadfilesystemaccess"));
    }
 
+   /* Game Vault's language (vault\language.txt in the shared folder, written by Game Vault: en, pt, es, fr, de,
+    * it), so RetroArch's menus match what the player chose there; -1 when Game Vault has not written it */
+   int uwp_gv_language(void)
+   {
+      static int cached = -2;
+      if (cached != -2)
+         return cached;
+      cached = -1;
+      try
+      {
+         std::wstring f = std::wstring(winrt::Windows::Storage::ApplicationData::Current()
+               .GetPublisherCacheFolder(L"games").Path()) + L"\\vault\\language.txt";
+         HANDLE h = CreateFile2FromAppW(f.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING, NULL);
+         if (h != INVALID_HANDLE_VALUE)
+         {
+            char b[16] = {0};
+            DWORD got  = 0;
+            ReadFile(h, b, sizeof(b) - 1, &got, NULL);
+            CloseHandle(h);
+            if      (!strncmp(b, "en", 2)) cached = RETRO_LANGUAGE_ENGLISH;
+            else if (!strncmp(b, "pt", 2)) cached = RETRO_LANGUAGE_PORTUGUESE_BRAZIL;
+            else if (!strncmp(b, "es", 2)) cached = RETRO_LANGUAGE_SPANISH;
+            else if (!strncmp(b, "fr", 2)) cached = RETRO_LANGUAGE_FRENCH;
+            else if (!strncmp(b, "de", 2)) cached = RETRO_LANGUAGE_GERMAN;
+            else if (!strncmp(b, "it", 2)) cached = RETRO_LANGUAGE_ITALIAN;
+            RARCH_LOG("[Game Vault] Language from Game Vault: %.2s\n", b);
+         }
+      }
+      catch (...)
+      {
+      }
+      return cached;
+   }
+
    enum retro_language uwp_get_language(void)
    {
+      if (uwp_gv_language() >= 0)
+         return (enum retro_language)uwp_gv_language();
       size_t _len;
       char lang_iso[16];
       auto lang                 = winrt::Windows::System::UserProfile::GlobalizationPreferences::Languages().GetAt(0);

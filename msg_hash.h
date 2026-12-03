@@ -34099,6 +34099,9 @@ enum msg_hash_enums
 const char *msg_hash_to_str(enum msg_hash_enums msg);
 
 const char *msg_hash_to_str_us(enum msg_hash_enums msg);
+#ifdef __WINRT__
+const char *gv_text(unsigned id);   /* Game Vault rows in the player's language (msg_hash.c) */
+#endif
 int msg_hash_get_help_us_enum(enum msg_hash_enums msg, char *s, size_t len);
 
 int msg_hash_get_help_enum(enum msg_hash_enums msg, char *s, size_t len);
