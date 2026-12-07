@@ -6,6 +6,11 @@
  *   frame=tv|arcade|handheld  Screen frame: a picture around the game (assets\gv-frames), in the black bars beside it.
  *                             The picture is chosen by the game's real shape, so a vertical arcade game gets a tall
  *                             opening and a widescreen game gets no frame. No value = no frame of ours.
+ *   tate=90|270              TATE: a vertical game (taller than wide) is turned a quarter, for a TV or monitor stood
+ *                             on its side, so the game fills it. Other games stay as they are. The player's own
+ *                             Video Rotation is kept in config\gv-tate.txt and put back.
+ *   zoom=<percent>            Picture zoom (101..150): the game's picture that much bigger around its middle; the
+ *                             edges past the screen are cut. No frame of ours with it.
  *   seats=2,0,1,3            Who's playing?: player 1 is XInput pad 2, player 2 pad 0... (input_player<N>_joypad_index)
  *                             for this game; the next game without seats gets the usual order back. Never online.
  *   kidend=<unix time>        Kid mode: the day's play time ends then. A message 5 minutes and 1 minute before;
@@ -25,6 +30,9 @@ static bool s_gv_fsr;
 static int s_gv_fsr_pct;
 static std::string s_gv_frame;     /* frame= */
 static bool s_gv_integer;          /* integer=1: Pixel perfect (whole-number scaling), for this game only */
+static unsigned s_gv_tate;         /* tate=: 1 (90) or 3 (270), 0 = none */
+static bool s_gv_tate_on;          /* this game is turned */
+static int s_gv_zoom;              /* zoom=: percent, 0 = none */
 static std::string s_gv_seats;     /* seats= */
 static long long s_gv_kidend;      /* kidend=, 0 = none */
 static bool s_gv_resume_now;       /* ResumeTick: save now (the play time is over) */
@@ -37,6 +45,8 @@ static void GvPlayReset(void)
    s_gv_fsr_pct = 0;
    s_gv_frame.clear();
    s_gv_integer = false;
+   s_gv_tate = 0;
+   s_gv_zoom = 0;
    s_gv_seats.clear();
    s_gv_kidend = 0;
 }
@@ -65,6 +75,17 @@ static bool GvPlayArg(const winrt::hstring &name, const winrt::hstring &value)
    if (name == L"integer")
    {
       s_gv_integer = v == "1";
+      return true;
+   }
+   if (name == L"tate")
+   {
+      s_gv_tate = v == "90" ? 1 : v == "270" ? 3 : 0;
+      return true;
+   }
+   if (name == L"zoom")
+   {
+      int pct = atoi(v.c_str());
+      s_gv_zoom = pct > 100 && pct <= 150 ? pct : 0;
       return true;
    }
    if (name == L"frame")
@@ -282,6 +303,67 @@ static void GvApplyInteger(void)
    RARCH_LOG("[Game Vault] Pixel perfect: off, the player's own setting back.\n");
 }
 
+/* TATE: RetroArch's Video Rotation for a vertical game. The player's own value is kept in config\gv-tate.txt while
+ * ours is on and put back for the next game that is not turned. */
+static std::string GvTateFile(void) { return LocalStateDir() + "\\config\\gv-tate.txt"; }
+
+static void GvSetRotation(settings_t *settings, unsigned r)
+{
+   settings->uints.video_rotation = r;
+   video_driver_set_rotation((r + runloop_state_get_ptr()->system.rotation) % 4);
+   video_driver_set_aspect_ratio();
+   command_event(CMD_EVENT_VIDEO_APPLY_STATE_CHANGES, NULL);
+}
+
+static void GvApplyTate(void)
+{
+   settings_t *settings = config_get_ptr();
+   WIN32_FILE_ATTRIBUTE_DATA d;
+   bool ours = GetFileAttributesExFromAppW(winrt::to_hstring(GvTateFile()).c_str(), GetFileExInfoStandard, &d) != 0;
+   unsigned own = settings->uints.video_rotation;
+   if (ours)
+      own = (unsigned)atoi(ReadSmallFile(GvTateFile()).c_str()) % 4;
+   /* the game's shape as it is with the player's own rotation */
+   float aspect = video_driver_get_core_aspect();
+   if (aspect > 0.0f && ((settings->uints.video_rotation + 4 - own) % 2))
+      aspect = 1.0f / aspect;
+   s_gv_tate_on = s_gv_tate && aspect > 0.0f && aspect < 0.95f;
+   if (s_gv_tate_on)
+   {
+      if (!ours)
+         if (FILE *f = fopen(GvTateFile().c_str(), "wb"))
+         {
+            fprintf(f, "%u", own);
+            fclose(f);
+         }
+      unsigned r = (own + s_gv_tate) % 4;
+      if (settings->uints.video_rotation != r)
+         GvSetRotation(settings, r);
+      RARCH_LOG("[Game Vault] TATE: vertical game (shape %.3f) turned %s.\n", aspect, s_gv_tate == 1 ? "90" : "270");
+      return;
+   }
+   if (!ours)
+   {
+      if (s_gv_tate)
+         RARCH_LOG("[Game Vault] TATE: not a vertical game (shape %.3f), not turned.\n", aspect);
+      return;
+   }
+   DeleteFileFromAppW(winrt::to_hstring(GvTateFile()).c_str());
+   if (settings->uints.video_rotation != own)
+      GvSetRotation(settings, own);
+   RARCH_LOG("[Game Vault] TATE: off for this game (shape %.3f), the player's own rotation back.\n", aspect);
+}
+
+static void GvApplyZoom(void)
+{
+   float z = s_gv_zoom ? s_gv_zoom / 100.0f : 1.0f;
+   if (z == video_driver_gv_zoom)
+      return;
+   video_driver_gv_zoom = z;
+   command_event(CMD_EVENT_VIDEO_APPLY_STATE_CHANGES, NULL);
+   RARCH_LOG("[Game Vault] Picture zoom: %d%%.\n", s_gv_zoom ? s_gv_zoom : 100);
+}
+
 static void GvApplyFrame(void)
 {
    settings_t *settings = config_get_ptr();
@@ -290,7 +372,8 @@ static void GvApplyFrame(void)
    float aspect = video_driver_get_aspect_ratio();
    /* a frame is drawn for the picture filling the screen's height; with Pixel perfect the picture is smaller and
     * would sit inside the frame's window with a gap, so no frame then */
-   std::string shape = s_gv_frame.empty() || s_gv_integer ? std::string() : GvFrameShape(aspect);
+   /* turned (TATE) the game fills the screen; zoomed it is bigger than the frame's window: no frame then either */
+   std::string shape = s_gv_frame.empty() || s_gv_integer || s_gv_tate_on || s_gv_zoom ? std::string() : GvFrameShape(aspect);
    if (shape.empty())
    {
       if (!ours)
@@ -363,6 +446,8 @@ static void GvPlayTick(void)
       applied = true;
       GvApplyStyle();
       GvApplyInteger();
+      GvApplyTate();
+      GvApplyZoom();
       GvApplyFrame();
    }
    if (!s_gv_kidend)

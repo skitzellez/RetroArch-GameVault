@@ -3013,6 +3013,8 @@ static void video_viewport_get_scaled_integer(
 }
 
 
+float video_driver_gv_zoom = 1.0f;
+
 void video_driver_update_viewport(
       struct video_viewport* vp, bool force_full, bool keep_aspect, bool y_down)
 {
@@ -3105,6 +3107,17 @@ void video_driver_update_viewport(
             vp->full_width, vp->full_height);
       video_viewport_get_scaled_aspect2(vp, vp->full_width, vp->full_height,
             y_down, device_aspect, video_driver_aspect_ratio);
+   }
+
+   /* Game Vault: Picture zoom, around the picture's middle (the edges past the screen are cut) */
+   if (!force_full && video_driver_gv_zoom > 1.001f && vp->width && vp->height)
+   {
+      unsigned w = (unsigned)(vp->width  * video_driver_gv_zoom + 0.5f);
+      unsigned h = (unsigned)(vp->height * video_driver_gv_zoom + 0.5f);
+      vp->x     -= (int)(w - vp->width)  / 2;
+      vp->y     -= (int)(h - vp->height) / 2;
+      vp->width  = w;
+      vp->height = h;
    }
 }
 
