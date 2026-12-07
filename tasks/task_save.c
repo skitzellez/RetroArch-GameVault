@@ -1503,7 +1503,7 @@ static void save_state_cb(retro_task_t *task,
  *
  * Create a new task to save the content state.
  **/
-static void task_push_save_state(const char *path, void *data, size_t len, bool autosave)
+static void task_push_save_state(const char *path, void *data, size_t len, bool autosave, bool thumbnail)
 {
    settings_t     *settings        = config_get_ptr();
    retro_task_t       *task        = task_init();
@@ -1519,7 +1519,7 @@ static void task_push_save_state(const char *path, void *data, size_t len, bool 
    if (autosave)
       state->flags              |= (  SAVE_TASK_FLAG_AUTOSAVE
                                     | SAVE_TASK_FLAG_MUTE);
-   if (settings->bools.savestate_thumbnail_enable)
+   if (thumbnail && settings->bools.savestate_thumbnail_enable)
    {
       /* Delay OSD messages and widgets for a few frames
        * to prevent GPU screenshots from having notifications */
@@ -1608,7 +1608,7 @@ static void content_load_and_save_state_cb(retro_task_t *task,
 
    content_load_state_cb(task, task_data, user_data, error);
 
-   task_push_save_state(path, data, size, autosave);
+   task_push_save_state(path, data, size, autosave, true);
 
    free(path);
 }
@@ -1861,7 +1861,7 @@ bool content_save_state(const char *path, bool save_to_disk)
       task_push_load_and_save_state(path, data, _len, true, false);
    }
    else
-      task_push_save_state(path, data, _len, false);
+      task_push_save_state(path, data, _len, false, true);
 
    return true;
 }
@@ -2242,7 +2242,10 @@ bool content_save_state_quiet(const char *path)
       return false;
    if (!(data = content_get_serialized_data(&_len)))
       return false;
-   task_push_save_state(path, data, _len, true);
+   /* no picture with it: nobody looks at a resume save's thumbnail, and taking one of a game the core turns 90
+    * degrees ran screenshot_rotate past its buffer (player 9446: 1943, Ketsui, DoDonPachi Dai-Ou-Jou stopped
+    * a moment after the first resume save, ~62 s in) */
+   task_push_save_state(path, data, _len, true, false);
    return true;
 }
 
