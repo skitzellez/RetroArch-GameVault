@@ -6446,6 +6446,45 @@ static enum runloop_state_enum runloop_check_state(
          }
       }
 
+#if defined(__WINRT__)
+      /* Game Vault 12-07 (bizzle6791 10-28: one combo back to Game Vault in every emulator): Menu + LB + RB
+       * (Start + L + R, without Select) held for 2 seconds quits at once, no "press again"; the app then
+       * opens Game Vault. Test hook: gv_leave.txt beside retroarch.cfg, deleted, does the same. */
+      {
+         static retro_time_t gv_since     = 0;
+         static retro_time_t gv_file_poll = 0;
+         bool gv_held = BIT256_GET(current_bits, RETRO_DEVICE_ID_JOYPAD_START)
+               && BIT256_GET(current_bits, RETRO_DEVICE_ID_JOYPAD_L)
+               && BIT256_GET(current_bits, RETRO_DEVICE_ID_JOYPAD_R)
+               && !BIT256_GET(current_bits, RETRO_DEVICE_ID_JOYPAD_SELECT);
+         bool gv_quit = false;
+         if (!gv_held)
+            gv_since = 0;
+         else if (!gv_since)
+            gv_since = current_time;
+         else if (current_time - gv_since >= 2000000)
+         {
+            gv_since = 0;
+            gv_quit  = true;
+            RARCH_LOG("[Game Vault] Menu + LB + RB held, back to Game Vault.\n");
+         }
+         if (current_time - gv_file_poll >= 1000000)
+         {
+            char gv_dir[PATH_MAX_LENGTH];
+            char gv_file[PATH_MAX_LENGTH];
+            gv_file_poll = current_time;
+            fill_pathname_basedir(gv_dir, path_get(RARCH_PATH_CONFIG), sizeof(gv_dir));
+            fill_pathname_join_special(gv_file, gv_dir, "gv_leave.txt", sizeof(gv_file));
+            if (path_is_valid(gv_file) && !filestream_delete(gv_file))
+            {
+               gv_quit = true;
+               RARCH_LOG("[Game Vault] gv_leave.txt: as Menu + LB + RB held, back to Game Vault.\n");
+            }
+         }
+         if (gv_quit)
+            trig_quit_key = true;
+      }
+#endif
       if (RUNLOOP_TIME_TO_EXIT(trig_quit_key))
       {
          bool quit_runloop           = false;
