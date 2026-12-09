@@ -1268,6 +1268,10 @@ static void GvDefaults(void)
       {"Azahar\\Azahar.opt", "citra_graphics_api", "OpenGL", "3"},
       {"Azahar\\Azahar.opt", "citra_use_hw_shader", "enabled", "4"},
       {"Azahar\\Azahar.opt", "citra_use_disk_shader_cache", "disabled", "4"},
+      /* DOSBox Pure (DOS free games): its MIDI went to "frontend", which this build has no output for, so Duke
+       * Nukem 3D and others showed "The frontend MIDI output is not set up correctly" at every start (report pull
+       * 12-08, 9 players) and had no music anyway. Off: the message is gone; sound effects stay. */
+      {"DOSBox-pure\\DOSBox-pure.opt", "dosbox_pure_midi", "disabled"},
    };
    const std::string config = LocalStateDir() + "\\config";
    const std::string done_file = config + "\\gv-defaults.txt";
