@@ -521,19 +521,27 @@ static const msg_hash_strtab_t *msg_hash_lang_strtab(unsigned lang)
 
 #ifdef __WINRT__
 /* Game Vault: its own menu rows in the player's language (Game Vault's 6: en, pt-BR, es, fr, de, it).
- * id 0 = "Return to Game Vault", 1 = its sublabel, 2 = the FSR sharpness row */
+ * id 0 = "Return to Game Vault", 1 = its sublabel, 2 = the FSR sharpness row, 3 = Picture Zoom (Quick Menu),
+ * 4 = its sublabel */
 const char *gv_text(unsigned id)
 {
-   static const char *const t[3][6] = {
+   static const char *const t[5][6] = {
       {"Return to Game Vault", "Voltar ao Game Vault", "Volver a Game Vault",
        "Retour \xC3\xA0 Game Vault", "Zur\xC3\xBC" "ck zu Game Vault", "Torna a Game Vault"},
       {"Close the game and go back to Game Vault.", "Fecha o jogo e volta ao Game Vault.",
        "Cierra el juego y vuelve a Game Vault.", "Ferme le jeu et revient \xC3\xA0 Game Vault.",
        "Schlie\xC3\x9Ft das Spiel und kehrt zu Game Vault zur\xC3\xBC" "ck.", "Chiude il gioco e torna a Game Vault."},
       {"Sharpness (FSR)", "Nitidez (FSR)", "Nitidez (FSR)", "Nettet\xC3\xA9 (FSR)", "Sch\xC3\xA4rfe (FSR)", "Nitidezza (FSR)"},
+      {"Picture Zoom", "Zoom da imagem", "Zoom de imagen", "Zoom de l'image", "Bildzoom", "Zoom dell'immagine"},
+      {"Left/right: the game's picture smaller or bigger. Game Vault keeps it for your next games.",
+       "Esquerda/direita: a imagem do jogo menor ou maior. O Game Vault guarda para os pr\xC3\xB3ximos jogos.",
+       "Izquierda/derecha: la imagen del juego m\xC3\xA1s peque\xC3\xB1" "a o m\xC3\xA1s grande. Game Vault la guarda para tus pr\xC3\xB3ximos juegos.",
+       "Gauche/droite : l'image du jeu plus petite ou plus grande. Game Vault la garde pour vos prochains jeux.",
+       "Links/rechts: das Spielbild kleiner oder gr\xC3\xB6\xC3\x9F" "er. Game Vault merkt es sich f\xC3\xBC" "r die n\xC3\xA4" "chsten Spiele.",
+       "Sinistra/destra: l'immagine del gioco pi\xC3\xB9 piccola o pi\xC3\xB9 grande. Game Vault la tiene per i prossimi giochi."},
    };
    unsigned l = 0;
-   if (id > 2)
+   if (id > 4)
       id = 0;
    switch (uint_user_language)
    {

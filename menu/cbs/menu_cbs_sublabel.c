@@ -442,6 +442,15 @@ DEFAULT_SUBLABEL_MACRO(action_bind_sublabel_eject_disc,                    MENU_
 DEFAULT_SUBLABEL_MACRO(action_bind_sublabel_quit_retroarch,                MENU_ENUM_SUBLABEL_RESTART_RETROARCH)
 #else
 
+#if defined(__WINRT__) && defined(GV_A3_FEATURES)
+static int action_bind_sublabel_gv_zoom(file_list_t* list,
+      unsigned type, unsigned i, const char* label, const char* path, char* s, size_t len)
+{
+   strlcpy(s, gv_text(4), len);
+   return 1;
+}
+#endif
+
 /*DEFAULT_SUBLABEL_MACRO(action_bind_sublabel_quit_retroarch,                MENU_ENUM_SUBLABEL_QUIT_RETROARCH)*/
 static int action_bind_sublabel_quit_retroarch(file_list_t* list,
       unsigned type, unsigned i, const char* label, const char* path, char* s, size_t len)
@@ -1527,6 +1536,14 @@ int menu_cbs_init_bind_sublabel(menu_file_list_cbs_t *cbs,
       return -1;
 
    BIND_ACTION_SUBLABEL(cbs, action_bind_sublabel_generic);
+
+#if defined(__WINRT__) && defined(GV_A3_FEATURES)
+   if (string_is_equal(label, "gv_picture_zoom"))   /* Game Vault: Quick Menu > Picture Zoom */
+   {
+      BIND_ACTION_SUBLABEL(cbs, action_bind_sublabel_gv_zoom);
+      return 0;
+   }
+#endif
 
    for (i = 0; i < ARRAY_SIZE(info_list); i++)
    {

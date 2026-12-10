@@ -414,6 +414,52 @@ static void GvApplyFrame(void)
    RARCH_LOG("[Game Vault] Screen frame: %s-%s (game shape %.3f).\n", s_gv_frame.c_str(), shape.c_str(), aspect);
 }
 
+/* Quick Menu > Picture Zoom (stevejames0505 12-10: change it while looking at the game, not only in Game Vault).
+ * The same steps as Game Vault's Options > Picture: 50% ... 90%, Off, 110% ... 150%. The pick is written to
+ * games\retroarch\gv-zoom.txt (the publisher's shared folder): Game Vault takes it as its setting before the next
+ * game, so the next link carries it. */
+static const int kGvZoomSteps[] = {50, 60, 70, 80, 90, 0, 110, 120, 130, 140, 150};
+
+extern "C" int gv_zoom_get(void) { return s_gv_zoom ? s_gv_zoom : 100; }
+
+extern "C" void gv_zoom_step(int dir, bool wrap)
+{
+   const int n = (int)(sizeof(kGvZoomSteps) / sizeof(kGvZoomSteps[0]));
+   int i = 5;
+   for (int k = 0; k < n; k++)
+      if (kGvZoomSteps[k] == s_gv_zoom)
+         i = k;
+   i += dir < 0 ? -1 : 1;
+   if (i < 0)
+      i = wrap ? n - 1 : 0;
+   if (i >= n)
+      i = wrap ? 0 : n - 1;
+   if (kGvZoomSteps[i] == s_gv_zoom)
+      return;
+   s_gv_zoom = kGvZoomSteps[i];
+   GvApplyZoom();
+   GvApplyFrame();   /* a frame goes while zoomed and comes back at Off */
+   try
+   {
+      std::wstring path = std::wstring(winrt::Windows::Storage::ApplicationData::Current()
+            .GetPublisherCacheFolder(L"games").Path()) + L"\\retroarch";
+      CreateDirectoryFromAppW(path.c_str(), NULL);
+      path += L"\\gv-zoom.txt";
+      HANDLE f = CreateFileFromAppW(path.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+      if (f != INVALID_HANDLE_VALUE)
+      {
+         char text[16];
+         DWORD w = 0;
+         int len = snprintf(text, sizeof(text), "%d", gv_zoom_get());
+         WriteFile(f, text, (DWORD)len, &w, NULL);
+         CloseHandle(f);
+      }
+   }
+   catch (...)
+   {
+   }
+}
+
 static void GvKidMessage(const char *text)
 {
    runloop_msg_queue_push(text, strlen(text), 2, 8 * 60, true, NULL, MESSAGE_QUEUE_ICON_DEFAULT,
@@ -442,6 +488,14 @@ static void GvPlayTick(void)
       applied  = false;
       warned5  = warned1 = ending = false;
       GvApplySeats();
+   }
+   static bool runningSet = false;
+   if (now - started < 1500)
+      runningSet = false;
+   else if (!runningSet && now - started > 4000)
+   {
+      runningSet = true;
+      GvRunState("running");   /* the game runs: from here an ending counts again (uwp_main.cpp) */
    }
    if (!applied && now - started > 1500)
    {

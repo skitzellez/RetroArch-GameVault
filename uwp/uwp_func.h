@@ -40,6 +40,8 @@ int16_t uwp_pointer_state(unsigned idx, unsigned id, bool screen);
 const char* uwp_get_cpu_model_name(void);
 enum retro_language uwp_get_language(void);
 int uwp_gv_language(void);   /* Game Vault's language, -1 = none (uwp_main.cpp) */
+int gv_zoom_get(void);                   /* Picture Zoom now, percent (100 = Off) (gv_play.inc) */
+void gv_zoom_step(int dir, bool wrap);   /* Quick Menu > Picture Zoom: one step smaller (-1) or bigger (+1) */
 
 void uwp_fill_installed_core_packages(struct string_list *list);
 

@@ -96,6 +96,15 @@ static int shader_action_parameter_left_internal(unsigned type, const char *labe
    return ret;
 }
 
+#if defined(__WINRT__) && defined(GV_A3_FEATURES)
+#include "../../uwp/uwp_func.h"
+static int action_left_gv_zoom(unsigned type, const char *label, bool wraparound)
+{
+   gv_zoom_step(-1, false);
+   return 0;
+}
+#endif
+
 static int shader_action_parameter_left(unsigned type, const char *label, bool wraparound)
 {
    return shader_action_parameter_left_internal(type, label, wraparound, MENU_SETTINGS_SHADER_PARAMETER_0);
@@ -1447,6 +1456,14 @@ int menu_cbs_init_bind_left(menu_file_list_cbs_t *cbs,
       return -1;
 
    BIND_ACTION_LEFT(cbs, bind_left_generic);
+
+#if defined(__WINRT__) && defined(GV_A3_FEATURES)
+   if (string_is_equal(label, "gv_picture_zoom"))   /* Game Vault: Quick Menu > Picture Zoom */
+   {
+      BIND_ACTION_LEFT(cbs, action_left_gv_zoom);
+      return 0;
+   }
+#endif
 
    if (type == MENU_SETTING_NO_ITEM)
    {

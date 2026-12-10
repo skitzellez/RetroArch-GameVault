@@ -3703,6 +3703,12 @@ static int menu_displaylist_parse_load_content_settings(
       }
 #endif
 
+#if defined(__WINRT__) && defined(GV_A3_FEATURES)
+      /* Game Vault: Picture Zoom, left/right change it live behind the menu (gv_play.inc gv_zoom_step) */
+      if (menu_entries_append(list, gv_text(3), "gv_picture_zoom", MSG_UNKNOWN, MENU_SETTING_ACTION, 0, 0, NULL))
+         count++;
+#endif
+
       if (quickmenu_show_restart_content)
          if (menu_entries_append(list,
                msg_hash_to_str(MENU_ENUM_LABEL_VALUE_RESTART_CONTENT),

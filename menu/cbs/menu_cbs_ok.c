@@ -7064,6 +7064,15 @@ int action_ok_push_playlist_manager_settings(const char *path,
          ACTION_OK_DL_PLAYLIST_MANAGER_SETTINGS);
 }
 
+#if defined(__WINRT__) && defined(GV_A3_FEATURES)
+static int action_ok_gv_zoom(const char *path,
+   const char *label, unsigned type, size_t idx, size_t entry_idx)
+{
+   gv_zoom_step(1, true);
+   return 0;
+}
+#endif
+
 static int action_ok_open_uwp_permission_settings(const char *path,
    const char *label, unsigned type, size_t idx, size_t entry_idx)
 {
@@ -10479,6 +10488,14 @@ int menu_cbs_init_bind_ok(menu_file_list_cbs_t *cbs,
       return -1;
 
    BIND_ACTION_OK(cbs, action_ok_lookup_setting);
+
+#if defined(__WINRT__) && defined(GV_A3_FEATURES)
+   if (string_is_equal(label, "gv_picture_zoom"))   /* Game Vault: Quick Menu > Picture Zoom */
+   {
+      BIND_ACTION_OK(cbs, action_ok_gv_zoom);
+      return 0;
+   }
+#endif
 
    if (menu_cbs_init_bind_ok_compare_label(cbs, label) == 0)
       return 0;

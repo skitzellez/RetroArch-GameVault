@@ -351,9 +351,77 @@ static void GvRunState(const char *state)
    }
 }
 
+/* Whose crash: walks the crashed thread's stack from the faulting place. The first frame in our own code (the top
+ * layer, loaded from memory) makes it ours; the first in a game's core (a *_libretro.dll) makes it the core's, the
+ * same crash the bundled RetroArch would have (12-10: a MAME 2016 arcade set with missing files crashed in the core
+ * a few seconds in, and the base then put the new RetroArch 1.22.2.166 and .167 on its bad list for good, so the
+ * player never got Picture Zoom's smaller sizes). Frames in Windows' own DLLs are skipped. Writes the core's file
+ * name into name; false = ours or not known. */
+static bool GvCrashInCore(EXCEPTION_POINTERS *info, wchar_t *name, size_t n)
+{
+#if defined(_M_X64) || defined(_M_AMD64)
+   if (!info || !info->ContextRecord)
+      return false;
+   __try
+   {
+   CONTEXT ctx = *info->ContextRecord;
+   for (int depth = 0; depth < 48 && ctx.Rip; depth++)
+   {
+      uintptr_t pc = (uintptr_t)ctx.Rip;
+      if (g_base && g_base->version >= 2 && g_base->top_base && pc >= (uintptr_t)g_base->top_base
+            && pc < (uintptr_t)g_base->top_base + g_base->top_size)
+         return false;   /* our own code */
+      HMODULE mod = NULL;
+      if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            (LPCWSTR)pc, &mod) && mod)
+      {
+         wchar_t path[MAX_PATH] = {0};
+         DWORD len = GetModuleFileNameW(mod, path, MAX_PATH);
+         const wchar_t *end = L"_libretro.dll";
+         size_t el = wcslen(end);
+         if (len > el && _wcsicmp(path + len - el, end) == 0)
+         {
+            const wchar_t *base = wcsrchr(path, L'\\');
+            wcsncpy_s(name, n, base ? base + 1 : path, _TRUNCATE);
+            return true;
+         }
+      }
+      else
+         return false;   /* not in a module (generated code): not known */
+      DWORD64 image = 0;
+      PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(ctx.Rip, &image, NULL);
+      if (!fn)
+      {
+         /* a leaf function: its return address is on top of the stack */
+         ctx.Rip = *(DWORD64 *)ctx.Rsp;
+         ctx.Rsp += 8;
+         continue;
+      }
+      void *handler_data = NULL;
+      DWORD64 frame = 0;
+      RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, ctx.Rip, fn, &ctx, &handler_data, &frame, NULL);
+   }
+   }
+   __except (EXCEPTION_EXECUTE_HANDLER)
+   {
+      return false;   /* the stack could not be read: not known */
+   }
+#endif
+   return false;
+}
+
 static LONG WINAPI GvCrashFilter(EXCEPTION_POINTERS *info)
 {
-   GvRunState("crashed");
+   wchar_t core[MAX_PATH];
+   char state[MAX_PATH + 64];
+   /* "closed" first: the base does not count it against this RetroArch (gv_base.cpp's rollback) */
+   if (GvCrashInCore(info, core, MAX_PATH))
+   {
+      snprintf(state, sizeof(state), "closed: the game's core crashed (%ls)", core);
+      GvRunState(state);
+   }
+   else
+      GvRunState("crashed");
    return EXCEPTION_CONTINUE_SEARCH;
 }
 
@@ -524,6 +592,10 @@ void App::Run()
             retroarch_smb_init();
          content_ctx_info_t content_info = {0};
          RARCH_LOG("[Game Vault] Game loaded after the first frames: %s with %s\n", content.c_str(), core.c_str());
+         /* RetroArch itself is up and drawing. A game that does not start (missing files: some cores then end the
+          * whole app, with no crash to see) is not this RetroArch's fault: "closed" until the game has run a few
+          * seconds (GvPlayTick sets "running" again), so the base's rollback does not count it (12-10) */
+         GvRunState("closed: a game was starting");
          task_push_load_content_with_new_core_from_companion_ui(
                core.c_str(), content.c_str(), NULL, NULL, NULL, &content_info, NULL, NULL);
       }

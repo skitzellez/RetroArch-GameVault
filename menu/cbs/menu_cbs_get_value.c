@@ -68,6 +68,27 @@
 
 extern struct key_desc key_descriptors[RARCH_MAX_KEYS];
 
+#if defined(__WINRT__) && defined(GV_A3_FEATURES)
+#include "../../uwp/uwp_func.h"
+/* Game Vault: Quick Menu > Picture Zoom, "Off" or "70%" (Off in the menu's own language, like other Off rows) */
+static size_t menu_action_setting_disp_set_label_gv_zoom(
+      file_list_t* list,
+      unsigned *w, unsigned type, unsigned i,
+      const char *label,
+      char *s, size_t len,
+      const char *path,
+      char *s2, size_t len2)
+{
+   int pct = gv_zoom_get();
+   *w      = 19;
+   if (path && *path)
+      strlcpy(s2, path, len2);
+   if (pct == 100)
+      return strlcpy(s, msg_hash_to_str(MENU_ENUM_LABEL_VALUE_OFF), len);
+   return snprintf(s, len, "%d%%", pct);
+}
+#endif
+
 #ifdef HAVE_AUDIOMIXER
 static size_t menu_action_setting_audio_mixer_stream_name(
       file_list_t* list,
@@ -2406,6 +2427,14 @@ int menu_cbs_init_bind_get_string_representation(menu_file_list_cbs_t *cbs,
 {
    if (!cbs)
       return -1;
+
+#if defined(__WINRT__) && defined(GV_A3_FEATURES)
+   if (string_is_equal(label, "gv_picture_zoom"))   /* Game Vault: Quick Menu > Picture Zoom */
+   {
+      BIND_ACTION_GET_VALUE(cbs, menu_action_setting_disp_set_label_gv_zoom);
+      return 0;
+   }
+#endif
 
    if (cbs->enum_idx != MSG_UNKNOWN)
    {
