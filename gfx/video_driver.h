@@ -1045,8 +1045,8 @@ void video_driver_monitor_reset(void);
 
 void video_driver_set_aspect_ratio(void);
 
-/* Game Vault: Picture zoom (link zoom=<percent>), 1.0 = none. The game's picture is made this much bigger around
- * its middle; what passes the screen's edges is cut off. */
+/* Game Vault: Picture zoom (link zoom=<percent>), 1.0 = none. The game's picture is made this much bigger or
+ * smaller around its middle; bigger cuts what passes the screen's edges, smaller leaves black around it. */
 extern float video_driver_gv_zoom;
 
 void video_driver_update_viewport(struct video_viewport* vp,

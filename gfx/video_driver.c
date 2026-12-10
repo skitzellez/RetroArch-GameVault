@@ -3109,15 +3109,20 @@ void video_driver_update_viewport(
             y_down, device_aspect, video_driver_aspect_ratio);
    }
 
-   /* Game Vault: Picture zoom, around the picture's middle (the edges past the screen are cut) */
-   if (!force_full && video_driver_gv_zoom > 1.001f && vp->width && vp->height)
+   /* Game Vault: Picture zoom, around the picture's middle (bigger: the edges past the screen are cut; smaller:
+    * black around it) */
+   if (!force_full && (video_driver_gv_zoom > 1.001f || video_driver_gv_zoom < 0.999f) && vp->width && vp->height)
    {
-      unsigned w = (unsigned)(vp->width  * video_driver_gv_zoom + 0.5f);
-      unsigned h = (unsigned)(vp->height * video_driver_gv_zoom + 0.5f);
-      vp->x     -= (int)(w - vp->width)  / 2;
-      vp->y     -= (int)(h - vp->height) / 2;
-      vp->width  = w;
-      vp->height = h;
+      int w = (int)(vp->width  * video_driver_gv_zoom + 0.5f);
+      int h = (int)(vp->height * video_driver_gv_zoom + 0.5f);
+      if (w < 1)
+         w = 1;
+      if (h < 1)
+         h = 1;
+      vp->x     -= (w - (int)vp->width)  / 2;
+      vp->y     -= (h - (int)vp->height) / 2;
+      vp->width  = (unsigned)w;
+      vp->height = (unsigned)h;
    }
 }
 

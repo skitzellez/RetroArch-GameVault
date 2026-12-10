@@ -9,8 +9,9 @@
  *   tate=90|270              TATE: a vertical game (taller than wide) is turned a quarter, for a TV or monitor stood
  *                             on its side, so the game fills it. Other games stay as they are. The player's own
  *                             Video Rotation is kept in config\gv-tate.txt and put back.
- *   zoom=<percent>            Picture zoom (101..150): the game's picture that much bigger around its middle; the
- *                             edges past the screen are cut. No frame of ours with it.
+ *   zoom=<percent>            Picture zoom (50..150, not 100): the game's picture that much bigger or smaller around
+ *                             its middle; bigger cuts the edges past the screen, smaller leaves black around it.
+ *                             No frame of ours with it.
  *   seats=2,0,1,3            Who's playing?: player 1 is XInput pad 2, player 2 pad 0... (input_player<N>_joypad_index)
  *                             for this game; the next game without seats gets the usual order back. Never online.
  *   kidend=<unix time>        Kid mode: the day's play time ends then. A message 5 minutes and 1 minute before;
@@ -85,7 +86,7 @@ static bool GvPlayArg(const winrt::hstring &name, const winrt::hstring &value)
    if (name == L"zoom")
    {
       int pct = atoi(v.c_str());
-      s_gv_zoom = pct > 100 && pct <= 150 ? pct : 0;
+      s_gv_zoom = pct >= 50 && pct <= 150 && pct != 100 ? pct : 0;
       return true;
    }
    if (name == L"frame")
@@ -372,7 +373,8 @@ static void GvApplyFrame(void)
    float aspect = video_driver_get_aspect_ratio();
    /* a frame is drawn for the picture filling the screen's height; with Pixel perfect the picture is smaller and
     * would sit inside the frame's window with a gap, so no frame then */
-   /* turned (TATE) the game fills the screen; zoomed it is bigger than the frame's window: no frame then either */
+   /* turned (TATE) the game fills the screen; zoomed it is bigger or smaller than the frame's window: no frame then
+    * either */
    std::string shape = s_gv_frame.empty() || s_gv_integer || s_gv_tate_on || s_gv_zoom ? std::string() : GvFrameShape(aspect);
    if (shape.empty())
    {
