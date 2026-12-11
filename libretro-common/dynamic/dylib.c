@@ -96,6 +96,19 @@ dylib_t dylib_load(const char *path)
    else
       relative_path += 2;
 
+   {
+      /* Game Vault: a core kept in its cores folder (on a drive, not in the package) is loaded from memory by the
+       * launcher (uwp/uwp_main.cpp, uwp_core_from_folder); otherwise the package's core as before */
+      extern void *uwp_core_from_folder(const char *path);
+      extern unsigned uwp_redirect_file_apis(void *module);
+      lib = (dylib_t)uwp_core_from_folder(path);
+      if (lib)
+      {
+         uwp_redirect_file_apis(lib);
+         last_dyn_err[0] = 0;
+         return lib;
+      }
+   }
    path_wide = utf8_to_utf16_string_alloc(relative_path);
    lib       = LoadPackagedLibrary(path_wide, 0);
    free(path_wide);
@@ -189,6 +202,24 @@ function_t dylib_proc(dylib_t lib, const char *proc)
       mod = GetModuleHandle(NULL);
 #endif
    }
+#ifdef __WINRT__
+   {
+      /* a core from Game Vault's cores folder: its exports come from the launcher, not GetProcAddress */
+      extern void *uwp_core_from_folder_proc(void *lib, const char *proc, int *found);
+      int found = 0;
+      void *p   = uwp_core_from_folder_proc(lib, proc, &found);
+      if (found)
+      {
+         if (!p)
+         {
+            set_dl_err();
+            return NULL;
+         }
+         last_dyn_err[0] = 0;
+         return (function_t)p;
+      }
+   }
+#endif
    if (!(sym = (function_t)GetProcAddress(mod, proc)))
    {
       set_dl_err();
@@ -236,6 +267,17 @@ function_t dylib_proc(dylib_t lib, const char *proc)
 void dylib_close(dylib_t lib)
 {
 #ifdef _WIN32
+#ifdef __WINRT__
+   {
+      /* a core from Game Vault's cores folder stays in memory until RetroArch ends (the launcher keeps it, and the
+       * same core loaded again is that copy) */
+      extern void *uwp_core_from_folder_proc(void *lib, const char *proc, int *found);
+      int found = 0;
+      uwp_core_from_folder_proc(lib, "retro_api_version", &found);
+      if (found)
+         return;
+   }
+#endif
    if (!FreeLibrary((HMODULE)lib))
       set_dl_err();
    last_dyn_err[0] = 0;

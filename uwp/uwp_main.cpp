@@ -328,8 +328,100 @@ struct RetroArchBaseApi
    const wchar_t *top_from;
    void (*mark_good)();
    void (*set_crash_filter)(long (*filter)(void *exception_pointers));
+   /* version 3: cores kept on a drive (not in the package), loaded from memory by the launcher */
+   void *(*load_module_file)(const wchar_t *path);
+   void *(*module_export)(void *module, const char *name);
 };
 static const RetroArchBaseApi *g_base = nullptr;
+
+/* Cores outside the package. Game Vault keeps the cores a player uses in one folder (on the games drive, or in its
+ * shared folder on the console) and names it with "cores" when it starts a game; the folder is remembered for
+ * RetroArch started on its own. A core found there is loaded from memory by the launcher (version 3); any other
+ * core still comes from the package, so a package that has its cores keeps working as before. */
+static std::wstring s_cores_folder;
+static bool s_cores_folder_read = false;
+
+static std::wstring GvCoresFolderFile()
+{
+   try { return std::wstring(ApplicationData::Current().LocalFolder().Path()) + L"\\cores-folder.txt"; }
+   catch (...) { return L""; }
+}
+
+static void GvSetCoresFolder(const std::wstring &folder)
+{
+   s_cores_folder = folder;
+   while (!s_cores_folder.empty() && (s_cores_folder.back() == L'\\' || s_cores_folder.back() == L'/'))
+      s_cores_folder.pop_back();
+   s_cores_folder_read = true;
+   std::wstring file = GvCoresFolderFile();
+   if (file.empty())
+      return;
+   HANDLE f = CreateFile2(file.c_str(), GENERIC_WRITE, 0, CREATE_ALWAYS, nullptr);
+   if (f == INVALID_HANDLE_VALUE)
+      return;
+   std::string utf8 = winrt::to_string(s_cores_folder);
+   DWORD w = 0;
+   WriteFile(f, utf8.data(), (DWORD)utf8.size(), &w, nullptr);
+   CloseHandle(f);
+}
+
+static const std::wstring &GvCoresFolder()
+{
+   if (!s_cores_folder_read)
+   {
+      s_cores_folder_read = true;
+      std::wstring file = GvCoresFolderFile();
+      HANDLE f = file.empty() ? INVALID_HANDLE_VALUE
+         : CreateFile2(file.c_str(), GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, nullptr);
+      if (f != INVALID_HANDLE_VALUE)
+      {
+         char buf[1024];
+         DWORD got = 0;
+         if (ReadFile(f, buf, sizeof(buf) - 1, &got, nullptr) && got)
+            s_cores_folder = winrt::to_hstring(std::string(buf, got)).c_str();
+         CloseHandle(f);
+      }
+   }
+   return s_cores_folder;
+}
+
+static bool GvCoresFromDrive()
+{
+   return g_base && g_base->size >= sizeof(RetroArchBaseApi) && g_base->version >= 3 && g_base->load_module_file
+      && !GvCoresFolder().empty();
+}
+
+/* dylib_load: the core with this file name in the cores folder, loaded from memory; null = not there (use the
+ * package's) */
+extern "C" void *uwp_core_from_folder(const char *path)
+{
+   if (!GvCoresFromDrive())
+      return nullptr;
+   const char *name = path;
+   for (const char *p = path; *p; p++)
+      if (*p == '\\' || *p == '/')
+         name = p + 1;
+   std::wstring file = GvCoresFolder() + L"\\" + std::wstring(winrt::to_hstring(name).c_str());
+   WIN32_FILE_ATTRIBUTE_DATA a;
+   if (!GetFileAttributesExFromAppW(file.c_str(), GetFileExInfoStandard, &a))
+      return nullptr;
+   void *lib = g_base->load_module_file(file.c_str());
+   RARCH_LOG("[Game Vault] Core %s from %ls: %s.\n", name, GvCoresFolder().c_str(),
+         lib ? "loaded from memory" : "NOT loaded (the launcher's log says why), trying the package");
+   return lib;
+}
+
+/* dylib_proc: an export of a core from the folder; found = 0 when lib is not one of those */
+extern "C" void *uwp_core_from_folder_proc(void *lib, const char *proc, int *found)
+{
+   *found = 0;
+   if (!g_base || g_base->size < sizeof(RetroArchBaseApi) || g_base->version < 3 || !g_base->module_export)
+      return nullptr;
+   void *p = g_base->module_export(lib, proc);
+   if (p || g_base->module_export(lib, "retro_api_version"))
+      *found = 1;   /* lib is one of them: a missing export stays missing */
+   return p;
+}
 
 /* how the last run ended (LocalState\run_state.txt): running, closed, suspended or crashed */
 static void GvRunState(const char *state)
@@ -2190,6 +2282,9 @@ void App::ParseProtocolArgs(IActivatedEventArgs const& args, int *argc, std::vec
          /* Game Vault's folder on the games drive (see HomeFolders) */
          else if (arg.Name() == L"home")
             home = winrt::to_string(arg.Value());
+         /* Game Vault's cores folder (see uwp_core_from_folder) */
+         else if (arg.Name() == L"cores")
+            GvSetCoresFolder(std::wstring(arg.Value().c_str()));
          else if (arg.Name() == L"fps")
             fps = arg.Value() == L"1";
          else if (arg.Name() == L"netcred")
