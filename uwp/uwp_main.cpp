@@ -2576,6 +2576,17 @@ extern "C" {
             string_list_append(list, utf16_to_utf8_string_alloc(path.c_str()), attr);
          }
       }
+      /* Game Vault: the cores it downloaded (small package), so Load Core lists them when RetroArch is opened on its own */
+      if (GvCoresFromDrive())
+      {
+         string_list_elem_attr attr{};
+         char *dir = utf16_to_utf8_string_alloc(GvCoresFolder().c_str());
+         if (dir)
+         {
+            string_list_append(list, dir, attr);
+            free(dir);
+         }
+      }
    }
 
    void uwp_input_next_frame(void *data)
