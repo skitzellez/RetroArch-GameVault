@@ -505,10 +505,47 @@ static void rcheevos_award_achievement(const rc_client_achievement_t* cheevo)
 #endif
 }
 
+#ifdef __WINRT__
+#include "../deps/rcheevos/src/rc_client_internal.h"
+/* Game Vault Daily Challenge: each run RetroAchievements has taken goes into a small file Game Vault reads
+ * (uwp/gv_daily.inc). Game Vault decides if it is today's challenge and sends it to its leaderboard. */
+extern void gv_daily_write(const char *line);
+/* the value is taken when the run is sent (the server's answer comes later, when a new run may have started) */
+static uint32_t gv_daily_sent_lb;
+static int32_t gv_daily_sent_value;
+static void gv_daily_sent(const rc_client_leaderboard_t* lboard)
+{
+   if (!lboard)
+      return;
+   gv_daily_sent_lb    = lboard->id;
+   gv_daily_sent_value = ((const rc_client_leaderboard_info_t*)lboard)->value;
+}
+static void gv_daily_result(const rc_client_leaderboard_t* lboard,
+      const rc_client_leaderboard_scoreboard_t* scoreboard)
+{
+   char line[512];
+   const rc_client_game_t *game = rc_client_get_game_info(rcheevos_locals.client);
+   const rc_client_user_t *user = rc_client_get_user_info(rcheevos_locals.client);
+   int32_t value;
+   if (!lboard || !scoreboard || !game || !user)
+      return;
+   value = gv_daily_sent_lb == lboard->id ? gv_daily_sent_value
+         : ((const rc_client_leaderboard_info_t*)lboard)->value;
+   snprintf(line, sizeof(line), "lb=%u\tvalue=%d\tshown=%s\tmd5=%s\tuser=%s\trank=%u\tof=%u\thardcore=%d\tgame=%u\n",
+         (unsigned)lboard->id, (int)value, scoreboard->submitted_score, game->hash ? game->hash : "",
+         user->username ? user->username : "", (unsigned)scoreboard->new_rank, (unsigned)scoreboard->num_entries,
+         rc_client_get_hardcore_enabled(rcheevos_locals.client) ? 1 : 0, (unsigned)game->id);
+   gv_daily_write(line);
+}
+#endif
+
 static void rcheevos_lboard_submitted(const rc_client_leaderboard_t* lboard,
       const rc_client_leaderboard_scoreboard_t* scoreboard)
 {
    const settings_t* settings = config_get_ptr();
+#ifdef __WINRT__
+   gv_daily_result(lboard, scoreboard);
+#endif
    if (lboard && settings->bools.cheevos_visibility_lboard_submit)
    {
       size_t _len;
@@ -705,6 +742,9 @@ static void rcheevos_client_event_handler(const rc_client_event_t* event, rc_cli
       break;
    case RC_CLIENT_EVENT_LEADERBOARD_SUBMITTED:
       /* don't notify on submission - report new rank/best score after submission via SCOREBOARD event */
+#ifdef __WINRT__
+      gv_daily_sent(event->leaderboard);
+#endif
       break;
    case RC_CLIENT_EVENT_LEADERBOARD_SCOREBOARD:
       rcheevos_lboard_submitted(event->leaderboard, event->leaderboard_scoreboard);
