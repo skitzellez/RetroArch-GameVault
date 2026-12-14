@@ -71,6 +71,10 @@ extern "C" bool netplay_driver_ctl(enum rarch_netplay_ctl_state state, void *dat
 #include "../disk_control_interface.h"
 #include "../tasks/tasks_internal.h"
 #include "../gfx/video_driver.h"
+#include "../cheat_manager.h"
+#include "../command.h"
+#include "../dynamic.h"
+#include <file/archive_file.h>
 
 extern "C" void uwp_cdrom_watch(int on);
 extern "C" int uwp_cdrom_media_event(void);
@@ -83,6 +87,7 @@ static void TitleShotTick(void);
 #ifdef GV_A3_FEATURES   /* gamerdad-a3: screen style, seats, Kid mode (gv_play.inc) */
 static void GvPlayTick(void);     /* gv_play.inc: screen style, seats, Kid mode */
 static void GvTrackTick(void);    /* gv_play.inc: Game Vault tracker (frame times into retroarch.log) */
+static void GvCheatsTick(void);   /* gv_cheats.inc: cheats found by themselves */
 static bool GvKeepResume(void);
 #endif
 
@@ -702,6 +707,8 @@ void App::Run()
 
       TitleShotTick();
 
+      GvCheatsTick();
+
 #ifdef GV_A3_FEATURES   /* gamerdad-a3: screen style, seats, Kid mode (gv_play.inc) */
       GvPlayTick();
       GvTrackTick();
@@ -998,6 +1005,7 @@ static std::string ReadSmallFile(const std::string &path)
 }
 
 #ifdef GV_A3_FEATURES   /* gamerdad-a3: screen style, seats, Kid mode (gv_play.inc) */
+#include "gv_cheats.inc"   /* Game Vault: a game's cheats found by themselves (libretro cheat database) */
 #include "gv_play.inc"   /* Game Vault: screen style, Who's playing? seats, Kid mode's play time */
 #endif
 
@@ -1679,6 +1687,9 @@ static void HomeBeforeStart(std::vector<std::string> *args)
          RARCH_LOG("[Game Vault] Shader library from the package: %s\n", packaged.c_str());
       }
    }
+   /* Cheats (gv_cheats.inc): one press in Quick Menu > Cheats turns a cheat on, and the ones left on come back
+    * at the next start */
+   text += "apply_cheats_after_toggle = \"true\"\napply_cheats_after_load = \"true\"\n";
    /* Continue anywhere (Game Vault's vaultlink.inc): closing a game writes a save state of where it was
     * ("<home>\states\<core>\<game>.state.auto"), which Game Vault for Android can carry on from */
    if (!s_home.empty())

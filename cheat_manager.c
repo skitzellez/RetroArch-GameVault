@@ -42,6 +42,7 @@
 #endif
 
 #include "cheat_manager.h"
+#include "paths.h"
 
 #include "msg_hash.h"
 #include "retroarch.h"
@@ -824,6 +825,11 @@ static size_t cheat_manager_get_game_specific_filename(
    return fill_pathname_join_special(s, s1, game_name, len);
 }
 
+#ifdef __WINRT__
+void gv_cheats_find(const char *target, const char *game, const char *core_name,
+      const char *core_path, const char *cheat_dir);
+#endif
+
 void cheat_manager_load_game_specific_cheats(const char *path_cheat_database)
 {
    char cheat_file[PATH_MAX_LENGTH];
@@ -835,6 +841,17 @@ void cheat_manager_load_game_specific_cheats(const char *path_cheat_database)
    {
       if (cheat_manager_load(cheat_file, true))
          RARCH_LOG("[Cheats] Load game-specific cheatfile: \"%s\".\n", cheat_file);
+#ifdef __WINRT__
+      else
+      {
+         /* Game Vault (uwp/gv_cheats.inc): none yet, look the game up in the cheat database */
+         struct retro_system_info sysinfo;
+         runloop_state_t *runloop_st = runloop_state_get_ptr();
+         if (core_get_system_info(&sysinfo))
+            gv_cheats_find(cheat_file, runloop_st->name.cheatfile, sysinfo.library_name,
+                  path_get(RARCH_PATH_CORE), path_cheat_database);
+      }
+#endif
    }
 }
 
