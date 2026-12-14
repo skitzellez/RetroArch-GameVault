@@ -754,6 +754,13 @@ struct Host {
       return true;
    }
 
+   // a frame would be taken now (cheap): lets a GL or D3D12 renderer skip its read-back when it would be thrown away
+   bool WantsFrame() {
+      if (!connected || failed || quit) return false;
+      if (NowUs() - lastFrameUs < 15000) return false;
+      return !dev || credits > 0;
+   }
+
    void Frame(ID3D11Device *d, ID3D11DeviceContext *c, ID3D11Texture2D *src) {
       if (!connected || failed || quit) return;
       uint64_t now = NowUs();
@@ -882,6 +889,67 @@ bool gvrp_start(int port, const char *token) {
 
 // Each entry point holds g_hostLock while it uses the host: with RetroArch's threaded video (a menu setting) the
 // picture and the controllers come from other threads than the one that stops the stream.
+void gvrp_log(const char *line) {
+   if (line) Log(line);
+}
+
+bool gvrp_wants_frame(void) {
+   std::lock_guard<std::mutex> l(g_hostLock);
+   return g_host && g_host->WantsFrame();
+}
+
+// pictures from memory (GL/D3D12 renderers read their frame back): uploaded to a D3D11 device of the library's own
+// (made once, kept for the life of the process) and sent like any other frame
+static ID3D11Device *g_memDev = nullptr;
+static ID3D11DeviceContext *g_memCtx = nullptr;
+static ID3D11Texture2D *g_memTex = nullptr;
+static int g_memW = 0, g_memH = 0;
+static std::vector<uint8_t> g_memFlip;
+static bool g_memFailed = false;
+
+void gvrp_frame_rgba(const void *pixels, int w, int h, int stride, int bottom_up) {
+   std::lock_guard<std::mutex> l(g_hostLock);
+   Host *host = g_host;
+   if (!host || !pixels || w <= 0 || h <= 0 || g_memFailed) return;
+   if (!g_memDev) {
+      D3D_FEATURE_LEVEL fl[] = {D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0};
+      if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+                                   D3D11_CREATE_DEVICE_VIDEO_SUPPORT | D3D11_CREATE_DEVICE_BGRA_SUPPORT, fl, 2,
+                                   D3D11_SDK_VERSION, &g_memDev, nullptr, &g_memCtx))) {
+         g_memFailed = true;
+         Log("no D3D11 device for pictures from memory: no picture this time");
+         return;
+      }
+      Log("pictures come from memory (OpenGL or D3D12 game)");
+   }
+   if (!g_memTex || w != g_memW || h != g_memH) {
+      if (g_memTex) g_memTex->Release(), g_memTex = nullptr;
+      D3D11_TEXTURE2D_DESC td = {};
+      td.Width = UINT(w);
+      td.Height = UINT(h);
+      td.MipLevels = 1;
+      td.ArraySize = 1;
+      td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+      td.SampleDesc.Count = 1;
+      td.Usage = D3D11_USAGE_DEFAULT;
+      td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+      if (FAILED(g_memDev->CreateTexture2D(&td, nullptr, &g_memTex))) return;
+      g_memW = w;
+      g_memH = h;
+   }
+   const uint8_t *src = (const uint8_t *)pixels;
+   UINT pitch = UINT(stride);
+   if (bottom_up) {   // OpenGL's rows start at the bottom
+      g_memFlip.resize(size_t(w) * 4 * h);
+      for (int y = 0; y < h; y++)
+         memcpy(&g_memFlip[size_t(y) * w * 4], src + size_t(h - 1 - y) * stride, size_t(w) * 4);
+      src = g_memFlip.data();
+      pitch = UINT(w * 4);
+   }
+   g_memCtx->UpdateSubresource(g_memTex, 0, nullptr, src, pitch, 0);
+   host->Frame(g_memDev, g_memCtx, g_memTex);
+}
+
 void gvrp_audio(const void *data, size_t bytes, int is_float, unsigned rate) {
    std::lock_guard<std::mutex> l(g_hostLock);
    Host *h = g_host;

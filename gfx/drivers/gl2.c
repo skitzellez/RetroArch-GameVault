@@ -30,6 +30,10 @@
 #endif
 #endif
 
+#ifdef __WINRT__
+#include "../../uwp/gvrp_host.h"   /* Game Vault remote play */
+#include <features/features_cpu.h>
+#endif
 #include <stdint.h>
 #include <stdlib.h>
 #include <math.h>
@@ -3966,6 +3970,208 @@ static void gl2_encode_pq_to_sdr(gl2_t *gl)
    glViewport(gl->vp.x, gl->vp.y, gl->vp.width, gl->vp.height);
 }
 
+
+#ifdef __WINRT__
+/* ==== Game Vault remote play: the picture of an OpenGL game for the phone ====================================
+ * The fast way (OpenGL ES 3, which Mesa has even though this build asks for ES 2; looked up at run time): the
+ * screen is shrunk to 1280x720 on the GPU, copied into a pixel buffer in the background, and picked up a frame
+ * later without waiting. The slow way, when those calls are missing: glReadPixels of the whole screen (it made the
+ * game wait about 16 ms a frame at 1080p). Only while the stream wants a frame (uwp/gvrp_host.cpp). */
+typedef void  (*gvrp_blit_t)(GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLint, GLbitfield, GLenum);
+typedef void *(*gvrp_map_t)(GLenum, intptr_t, intptr_t, GLbitfield);
+typedef GLboolean (*gvrp_unmap_t)(GLenum);
+typedef void *(*gvrp_fence_t)(GLenum, GLbitfield);
+typedef GLenum (*gvrp_wait_t)(void *, GLbitfield, uint64_t);
+typedef void  (*gvrp_delsync_t)(void *);
+#define GVRP_READ_FB   0x8CA8
+#define GVRP_DRAW_FB   0x8CA9
+#define GVRP_PACK_BUF  0x88EB
+#define GVRP_STREAM_RD 0x88E1
+#define GVRP_SYNC_DONE 0x9117
+#define GVRP_SIGNALED  0x911A
+#define GVRP_SATISFIED 0x911C
+#define GVRP_W 1280
+#define GVRP_H 720
+static struct
+{
+   void *gl;                /* the gl2_t these were made for */
+   int ready;               /* 1 fast way, -1 slow way */
+   gvrp_blit_t blit;
+   gvrp_map_t map;
+   gvrp_unmap_t unmap;
+   gvrp_fence_t fence;
+   gvrp_wait_t wait;
+   gvrp_delsync_t delsync;
+   GLuint tex, fbo, pbo[2];
+   void *sync[2];
+   int next;
+   unsigned fed, waits, tries[2], seq[2], counter;
+   retro_time_t sum;
+   unsigned n;
+   uint8_t *px;
+   size_t px_size;
+} gvrp_gl;
+
+static void gvrp_gl_setup(gl2_t *gl)
+{
+   retro_proc_address_t (*gpa)(const char*) = gl->ctx_driver->get_proc_address;
+   memset(&gvrp_gl, 0, sizeof(gvrp_gl));
+   gvrp_gl.gl    = gl;
+   gvrp_gl.ready = -1;
+   if (!gpa)
+      return;
+   gvrp_gl.blit    = (gvrp_blit_t)gpa("glBlitFramebuffer");
+   gvrp_gl.map     = (gvrp_map_t)gpa("glMapBufferRange");
+   gvrp_gl.unmap   = (gvrp_unmap_t)gpa("glUnmapBuffer");
+   gvrp_gl.fence   = (gvrp_fence_t)gpa("glFenceSync");
+   gvrp_gl.wait    = (gvrp_wait_t)gpa("glClientWaitSync");
+   gvrp_gl.delsync = (gvrp_delsync_t)gpa("glDeleteSync");
+   if (!gvrp_gl.blit || !gvrp_gl.map || !gvrp_gl.unmap || !gvrp_gl.fence || !gvrp_gl.wait || !gvrp_gl.delsync)
+   {
+      gvrp_log("OpenGL picture: no OpenGL ES 3 calls, the slow way");
+      return;
+   }
+   while (glGetError() != GL_NO_ERROR) { }
+   glGenTextures(1, &gvrp_gl.tex);
+   glBindTexture(GL_TEXTURE_2D, gvrp_gl.tex);
+   glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, GVRP_W, GVRP_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+   glBindTexture(GL_TEXTURE_2D, 0);
+   glGenFramebuffers(1, &gvrp_gl.fbo);
+   glBindFramebuffer(GL_FRAMEBUFFER, gvrp_gl.fbo);
+   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, gvrp_gl.tex, 0);
+   if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+   {
+      glBindFramebuffer(GL_FRAMEBUFFER, 0);
+      gvrp_log("OpenGL picture: the small picture could not be made, the slow way");
+      return;
+   }
+   glBindFramebuffer(GL_FRAMEBUFFER, 0);
+   glGenBuffers(2, gvrp_gl.pbo);
+   for (int i = 0; i < 2; i++)
+   {
+      glBindBuffer(GVRP_PACK_BUF, gvrp_gl.pbo[i]);
+      glBufferData(GVRP_PACK_BUF, GVRP_W * GVRP_H * 4, NULL, GVRP_STREAM_RD);
+   }
+   glBindBuffer(GVRP_PACK_BUF, 0);
+   if (glGetError() != GL_NO_ERROR)
+   {
+      gvrp_log("OpenGL picture: pixel buffers refused, the slow way");
+      return;
+   }
+   gvrp_gl.ready = 1;
+   gvrp_log("OpenGL picture: the fast way (shrunk on the GPU, read a frame later)");
+}
+
+static void gvrp_gl_frame(gl2_t *gl)
+{
+   if (!gvrp_active())
+      return;
+   if (gvrp_gl.gl != gl)
+      gvrp_gl_setup(gl);
+   if (!gvrp_wants_frame() || !gl->video_width || !gl->video_height)
+      return;
+   retro_time_t t0 = cpu_features_get_time_usec();
+   if (gvrp_gl.ready == 1)
+   {
+      /* the newest copy the GPU has finished (never waits); an older finished one is dropped */
+      int best = -1;
+      for (int k = 0; k < 2; k++)
+      {
+         GLenum r;
+         if (!gvrp_gl.sync[k])
+            continue;
+         /* flush bit: a fence the GPU was never told to reach never reports done */
+         r = gvrp_gl.wait(gvrp_gl.sync[k], 0x00000001, 0);
+         if (r == GVRP_SIGNALED || r == GVRP_SATISFIED)
+         {
+            gvrp_gl.tries[k] = 0;
+            if (best < 0 || gvrp_gl.seq[k] > gvrp_gl.seq[best])
+            {
+               if (best >= 0)
+               {
+                  gvrp_gl.delsync(gvrp_gl.sync[best]);
+                  gvrp_gl.sync[best] = NULL;
+               }
+               best = k;
+            }
+            else
+            {
+               gvrp_gl.delsync(gvrp_gl.sync[k]);
+               gvrp_gl.sync[k] = NULL;
+            }
+         }
+         else
+         {
+            gvrp_gl.waits++;
+            if (++gvrp_gl.tries[k] > 8)   /* stuck: start that buffer over */
+            {
+               gvrp_gl.delsync(gvrp_gl.sync[k]);
+               gvrp_gl.sync[k]  = NULL;
+               gvrp_gl.tries[k] = 0;
+            }
+         }
+      }
+      if (best >= 0)
+      {
+         gvrp_gl.delsync(gvrp_gl.sync[best]);
+         gvrp_gl.sync[best] = NULL;
+         gvrp_gl.fed++;
+         glBindBuffer(GVRP_PACK_BUF, gvrp_gl.pbo[best]);
+         {
+            const void *p = gvrp_gl.map(GVRP_PACK_BUF, 0, GVRP_W * GVRP_H * 4, 0x0001 /* GL_MAP_READ_BIT */);
+            if (p)
+            {
+               gvrp_frame_rgba(p, GVRP_W, GVRP_H, GVRP_W * 4, 0);
+               gvrp_gl.unmap(GVRP_PACK_BUF);
+            }
+         }
+         glBindBuffer(GVRP_PACK_BUF, 0);
+      }
+      /* this frame: shrink on the GPU, copy into the free pixel buffer in the background */
+      gvrp_gl.next = gvrp_gl.sync[0] ? 1 : 0;   /* a free buffer, if any */
+      if (!gvrp_gl.sync[gvrp_gl.next])
+      {
+         gvrp_gl.seq[gvrp_gl.next] = ++gvrp_gl.counter;
+         glBindFramebuffer(GVRP_READ_FB, 0);
+         glBindFramebuffer(GVRP_DRAW_FB, gvrp_gl.fbo);
+         gvrp_gl.blit(0, 0, gl->video_width, gl->video_height, 0, GVRP_H, GVRP_W, 0, GL_COLOR_BUFFER_BIT, GL_LINEAR);   /* upside down: OpenGL rows start at the bottom, so it reads back top row first */
+         glBindFramebuffer(GVRP_READ_FB, gvrp_gl.fbo);
+         glBindBuffer(GVRP_PACK_BUF, gvrp_gl.pbo[gvrp_gl.next]);
+         glPixelStorei(GL_PACK_ALIGNMENT, 4);
+         glReadPixels(0, 0, GVRP_W, GVRP_H, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+         glBindBuffer(GVRP_PACK_BUF, 0);
+         glBindFramebuffer(GL_FRAMEBUFFER, 0);
+         gvrp_gl.sync[gvrp_gl.next] = gvrp_gl.fence(GVRP_SYNC_DONE, 0);
+      }
+   }
+   else
+   {
+      size_t need = (size_t)gl->video_width * gl->video_height * 4;
+      if (need > gvrp_gl.px_size)
+      {
+         uint8_t *n = (uint8_t*)realloc(gvrp_gl.px, need);
+         if (!n)
+            return;
+         gvrp_gl.px      = n;
+         gvrp_gl.px_size = need;
+      }
+      glBindFramebuffer(GL_FRAMEBUFFER, 0);
+      glPixelStorei(GL_PACK_ALIGNMENT, 4);
+      glReadPixels(0, 0, gl->video_width, gl->video_height, GL_RGBA, GL_UNSIGNED_BYTE, gvrp_gl.px);
+      gvrp_frame_rgba(gvrp_gl.px, (int)gl->video_width, (int)gl->video_height, (int)gl->video_width * 4, 1);
+   }
+   gvrp_gl.sum += cpu_features_get_time_usec() - t0;
+   if (++gvrp_gl.n == 300)
+   {
+      char line[128];
+      snprintf(line, sizeof(line), "OpenGL picture: %u x %u, %.2f ms a frame on average (%s way; %u sent, %u not ready yet)",
+            gl->video_width, gl->video_height, (double)gvrp_gl.sum / 300.0 / 1000.0, gvrp_gl.ready == 1 ? "fast" : "slow",
+            gvrp_gl.fed, gvrp_gl.waits);
+      gvrp_log(line);
+   }
+}
+#endif
+
 static bool gl2_frame(void *data, const void *frame,
       unsigned frame_width, unsigned frame_height,
       uint64_t frame_count,
@@ -4411,6 +4617,11 @@ static bool gl2_frame(void *data, const void *frame,
             gl2_pbo_async_readback(gl);
       }
    }
+
+#ifdef __WINRT__
+   /* Game Vault remote play: OpenGL cores (N64 ...) give the phone their picture from here (gvrp_gl_frame) */
+   gvrp_gl_frame(gl);
+#endif
 
     if (gl->ctx_driver->swap_buffers)
         gl->ctx_driver->swap_buffers(gl->ctx_data);

@@ -43,6 +43,15 @@ bool gvrp_start(int port, const char *token);
  * converted on the GPU; skipped while no phone is connected or the encoder is still busy with the last frame. */
 void gvrp_frame_d3d11(void *d3d11_device, void *d3d11_context, void *d3d11_texture2d);
 
+/* A line for the remote play log (from the emulator) */
+void gvrp_log(const char *line);
+
+/* A frame would be taken now: a renderer that must read its picture back (OpenGL, D3D12) asks first */
+bool gvrp_wants_frame(void);
+
+/* The picture of this frame from memory: RGBA8 rows (stride bytes apart), bottom row first when bottom_up */
+void gvrp_frame_rgba(const void *pixels, int w, int h, int stride, int bottom_up);
+
 /* The game's sound as it goes to the speakers: interleaved stereo, float (is_float) or signed 16-bit, at rate Hz.
  * Sent to the phone as 16-bit PCM in 10 ms messages; nothing while no phone is connected. */
 void gvrp_audio(const void *data, size_t bytes, int is_float, unsigned rate);
