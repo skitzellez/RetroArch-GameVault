@@ -245,6 +245,7 @@ struct Host {
    size_t queued = 0;
    std::atomic<bool> wantKey{false};
    std::atomic<bool> quit{false};
+   std::atomic<uint64_t> lostAt{0};    // when the phone went without saying quit (0: none gone)
    std::atomic<bool> connected{false};
    std::atomic<bool> needConfig{false};
 
@@ -402,9 +403,16 @@ struct Host {
          FD_SET(listener, &r);   // closed only by this thread, at the end
          timeval tv{0, 300000};
          if (select(0, &r, nullptr, nullptr, &tv) <= 0) {
+            if (lostAt && NowUs() - lostAt > 120000000ull && !quit) {
+               Log("the phone did not come back within 2 minutes: the game closes");
+               quit = true;
+            }
             if (!ever && NowUs() > deadline) {
-               Log("no phone came within 20 s; the game goes on without it");
-               ever = true;   // still listening: the phone may come back later
+               // Game Vault is closed while the game runs, so no phone can ask for it again: back to Game Vault
+               // instead of a game nobody can reach (1.22.2.211: a phone that never came left the Xbox there)
+               Log("no phone came within 20 s: the game closes");
+               ever = true;
+               quit = true;
             }
             continue;
          }
@@ -459,9 +467,11 @@ struct Host {
          wantKey = true;
          aNewPhone = true;
          connected = true;
+         lostAt = 0;
          Log("phone connected");
          Read(c);
          connected = false;
+         if (!quit) lostAt = NowUs();
          Drop(phone, c);
          {
             std::lock_guard<std::mutex> l(padLock);
@@ -904,10 +914,18 @@ static ID3D11Device *g_memDev = nullptr;
 static ID3D11DeviceContext *g_memCtx = nullptr;
 static ID3D11Texture2D *g_memTex = nullptr;
 static int g_memW = 0, g_memH = 0;
+static DXGI_FORMAT g_memFmt = DXGI_FORMAT_UNKNOWN;
 static std::vector<uint8_t> g_memFlip;
 static bool g_memFailed = false;
 
+static void FrameFromMemory(const void *pixels, int w, int h, int stride, int bottom_up, DXGI_FORMAT fmt);
 void gvrp_frame_rgba(const void *pixels, int w, int h, int stride, int bottom_up) {
+   FrameFromMemory(pixels, w, h, stride, bottom_up, DXGI_FORMAT_R8G8B8A8_UNORM);
+}
+void gvrp_frame_bgra(const void *bgra, int width, int height, int pitch) {
+   FrameFromMemory(bgra, width, height, pitch, 0, DXGI_FORMAT_B8G8R8A8_UNORM);
+}
+static void FrameFromMemory(const void *pixels, int w, int h, int stride, int bottom_up, DXGI_FORMAT fmt) {
    std::lock_guard<std::mutex> l(g_hostLock);
    Host *host = g_host;
    if (!host || !pixels || w <= 0 || h <= 0 || g_memFailed) return;
@@ -922,18 +940,19 @@ void gvrp_frame_rgba(const void *pixels, int w, int h, int stride, int bottom_up
       }
       Log("pictures come from memory (OpenGL or D3D12 game)");
    }
-   if (!g_memTex || w != g_memW || h != g_memH) {
+   if (!g_memTex || w != g_memW || h != g_memH || fmt != g_memFmt) {
       if (g_memTex) g_memTex->Release(), g_memTex = nullptr;
       D3D11_TEXTURE2D_DESC td = {};
       td.Width = UINT(w);
       td.Height = UINT(h);
       td.MipLevels = 1;
       td.ArraySize = 1;
-      td.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+      td.Format = fmt;
       td.SampleDesc.Count = 1;
       td.Usage = D3D11_USAGE_DEFAULT;
       td.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
       if (FAILED(g_memDev->CreateTexture2D(&td, nullptr, &g_memTex))) return;
+      g_memFmt = fmt;
       g_memW = w;
       g_memH = h;
    }

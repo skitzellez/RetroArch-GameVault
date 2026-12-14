@@ -52,6 +52,9 @@ bool gvrp_wants_frame(void);
 /* The picture of this frame from memory: RGBA8 rows (stride bytes apart), bottom row first when bottom_up */
 void gvrp_frame_rgba(const void *pixels, int w, int h, int stride, int bottom_up);
 
+/* The same with B G R A bytes, top row first (xemu's D3D12 presenter reads its picture back) */
+void gvrp_frame_bgra(const void *bgra, int width, int height, int pitch);
+
 /* The game's sound as it goes to the speakers: interleaved stereo, float (is_float) or signed 16-bit, at rate Hz.
  * Sent to the phone as 16-bit PCM in 10 ms messages; nothing while no phone is connected. */
 void gvrp_audio(const void *data, size_t bytes, int is_float, unsigned rate);

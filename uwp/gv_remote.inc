@@ -105,10 +105,32 @@ static void GvRemoteTick(void)
          RARCH_WARN("[Game Vault] Remote play: could not wait for the phone.\n");
    }
    static bool closing;
+   /* the game did not load (RetroArch's menu with no core): nobody at the phone can do anything with that, and
+    * Game Vault is closed, so the phone cannot ask again - back to Game Vault after 20 s (big games take a while to open) */
+   static ULONGLONG no_game_since;
+   if (s_remote_started && !closing)
+   {
+      if (runloop_state_get_ptr()->current_core_type == CORE_TYPE_DUMMY)
+      {
+         if (!no_game_since)
+            no_game_since = GetTickCount64();
+         else if (GetTickCount64() - no_game_since > 20000)
+         {
+            closing = true;
+            GvRemoteLog("Remote play: the game did not start, back to Game Vault.");
+            s_remote_port = 0;
+            gvrp_stop();
+            s_remote_started = false;
+            command_event(CMD_EVENT_QUIT, NULL);
+         }
+      }
+      else
+         no_game_since = 0;
+   }
    if (s_remote_started && !closing && gvrp_quit_requested())
    {
       closing = true;
-      GvRemoteLog("Remote play: the phone closed the game.");
+      GvRemoteLog(gvrp_active() ? "Remote play: the phone closed the game." : "Remote play: no phone (gone or never came), closing the game.");
       s_remote_port = 0;
       /* the stream is closed here, then the way the menu's Quit goes (the resume point is dropped, launchOnExit
        * opens Game Vault). Opening Game Vault from here first (1.22.2.63) sent RetroArch to the background half
