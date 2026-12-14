@@ -42,6 +42,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <retro_environment.h>
 
 #include <encodings/crc32.h>
 #include <libchdr/chd.h>
@@ -2354,8 +2355,48 @@ static chd_error metadata_find_entry(chd_file *chd, uint32_t metatag, uint32_t m
 /*-------------------------------------------------
 	core_stdio_fopen - core_file wrapper over fopen
 -------------------------------------------------*/
+#ifdef __WINRT__
+/* Game Vault (Xbox): .chd files are opened through RetroArch's own file layer (the ...FromApp calls,
+ * network places, its redirects) like every other file RetroArch reads, not through plain fopen. */
+#include <streams/file_stream.h>
+static uint64_t core_vfs_fsize(core_file *file) {
+	int64_t n = filestream_get_size((RFILE*)file->argp);
+	return n < 0 ? 0 : (uint64_t)n;
+}
+static size_t core_vfs_fread(void *ptr, size_t size, size_t nmemb, core_file *file) {
+	int64_t got;
+	if (!size)
+		return 0;
+	got = filestream_read((RFILE*)file->argp, ptr, (int64_t)size * nmemb);
+	return got <= 0 ? 0 : (size_t)(got / size);
+}
+static int core_vfs_fclose(core_file *file) {
+	filestream_close((RFILE*)file->argp);
+	free(file);
+	return 0;
+}
+static int core_vfs_fseek(core_file *file, int64_t offset, int whence) {
+	int pos = whence == SEEK_END ? RETRO_VFS_SEEK_POSITION_END
+	        : whence == SEEK_CUR ? RETRO_VFS_SEEK_POSITION_CURRENT : RETRO_VFS_SEEK_POSITION_START;
+	return filestream_seek((RFILE*)file->argp, offset, pos) < 0 ? -1 : 0;
+}
+#endif
+
 static core_file *core_stdio_fopen(char const *path) {
 	core_file *file = malloc(sizeof(core_file));
+#ifdef __WINRT__
+	if (!file)
+		return NULL;
+	if (!(file->argp = filestream_open(path, RETRO_VFS_FILE_ACCESS_READ, RETRO_VFS_FILE_ACCESS_HINT_NONE))) {
+		free(file);
+		return NULL;
+	}
+	file->fsize = core_vfs_fsize;
+	file->fread = core_vfs_fread;
+	file->fclose = core_vfs_fclose;
+	file->fseek = core_vfs_fseek;
+	return file;
+#endif
 	if (!file)
 		return NULL;
 	if (!(file->argp = fopen(path, "rb"))) {

@@ -1896,6 +1896,19 @@ bool rcheevos_load(const void *data)
          CMD_EVENT_NONE);
 #endif
 
+#if defined(HAVE_CHD)
+   /* Game Vault: whether RetroArch itself can read a .chd disc (achievements and the scanner read it
+    * here, not the core). Before 1.22.2.201 it never could: the CD FLAC codec was not built (griffin.c). */
+   if (info && info->path && string_is_equal_noncase(path_get_extension(info->path), "chd"))
+   {
+      void *t;
+      t = rc_hash_handle_chd_open_track(info->path, RC_HASH_CDTRACK_FIRST_DATA);
+      RARCH_LOG("[GV] chd: RetroArch can read this disc for achievements: %s\n", t ? "yes" : "NO");
+      if (t)
+         rc_hash_handle_chd_close_track(t);
+   }
+#endif
+
    /* If achievements are not enabled, or the core doesn't
     * support achievements, disable hardcore and bail */
    if (!cheevos_enable || !rcheevos_locals.core_supports || !data)

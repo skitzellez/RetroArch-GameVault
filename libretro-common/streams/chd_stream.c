@@ -28,6 +28,12 @@
 #include <compat/strl.h>
 
 #include <streams/chd_stream.h>
+#if defined(RARCH_INTERNAL) && !defined(IS_SALAMANDER)
+void RARCH_LOG(const char *fmt, ...);
+#define GV_CHD_LOG RARCH_LOG
+#else
+#define GV_CHD_LOG(...) fprintf(stderr, __VA_ARGS__)
+#endif
 #include <retro_endianness.h>
 #ifdef HAVE_RCHD
 #include <formats/rchd.h>
@@ -401,17 +407,30 @@ static bool chdstream_pump(RFILE *f, rchd_t *chd, int opening,
       if (e == RCHD_OK)
          return true;
       if (e != RCHD_PENDING)
+      {
+         if (opening)
+            GV_CHD_LOG("[GV] chd: rchd said %d while opening\n", e);
          return false;
+      }
 
       want = rq->length > sizeof(buf) ? sizeof(buf) : rq->length;
       if (filestream_seek(f, (int64_t)rq->offset,
                RETRO_VFS_SEEK_POSITION_START) < 0)
+      {
+         GV_CHD_LOG("[GV] chd: seek to %llu failed\n", (unsigned long long)rq->offset);
          return false;
+      }
       got = (size_t)filestream_read(f, buf, want);
       if (!got)
+      {
+         GV_CHD_LOG("[GV] chd: read of %u at %llu gave nothing\n", (unsigned)want, (unsigned long long)rq->offset);
          return false;
-      if (rchd_feed(chd, buf, got) != RCHD_OK)
+      }
+      if ((e = rchd_feed(chd, buf, got)) != RCHD_OK)
+      {
+         GV_CHD_LOG("[GV] chd: rchd refused %u bytes at %llu: %d\n", (unsigned)got, (unsigned long long)rq->offset, e);
          return false;
+      }
    }
 }
 
@@ -489,13 +508,22 @@ chdstream_t *chdstream_open(const char *path, int32_t track)
    uint32_t            pregap = 0;
 
    if (!file)
+   {
+      GV_CHD_LOG("[GV] chd: the file did not open (%s)\n", path);
       return NULL;
+   }
    if (!(chd = rchd_new()))
       goto error;
    if (!chdstream_pump(file, chd, 1, &rq))
+   {
+      GV_CHD_LOG("[GV] chd: header not read (%s)\n", path);
       goto error;
+   }
    if (!(t = chdstream_track_of(chd, track)))
+   {
+      GV_CHD_LOG("[GV] chd: no track %d of %u (%s)\n", (int)track, (unsigned)rchd_track_count(chd), path);
       goto error;
+   }
    if (!(stream = (chdstream_t*)malloc(sizeof(*stream))))
       goto error;
 
@@ -579,9 +607,15 @@ chdstream_t *chdstream_open(const char *path, int32_t track)
    chd_file *chd           = NULL;
    chd_error err           = chd_open(path, CHD_OPEN_READ, NULL, &chd);
    if (err != CHDERR_NONE)
+   {
+      GV_CHD_LOG("[GV] chd: open failed, libchdr error %d (%s)\n", (int)err, path);
       return NULL;
+   }
    if (!chdstream_find_track(chd, track, &meta))
+   {
+      GV_CHD_LOG("[GV] chd: track %d not found (%s)\n", (int)track, path);
       goto error;
+   }
    stream                  = (chdstream_t*)malloc(sizeof(*stream));
    if (!stream)
       goto error;

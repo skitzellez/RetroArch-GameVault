@@ -1545,6 +1545,15 @@ DEPENDENCIES
 #include "../libretro-common/encodings/encoding_huffman.c"
 #include "../libretro-common/formats/chd/rchd.c"
 #else
+/* Game Vault: CD images made by chdman keep their audio as FLAC (cdfl). That codec is built only with
+ * HAVE_FLAC or HAVE_RFLAC, and this build has neither (only HAVE_DR_FLAC), so libchdr refused nearly
+ * every CD .chd as "unsupported format" (error 27): no achievements and no scanning for any of them
+ * (91 games on 15 consoles, 12-14). rflac itself is already built above for CHD; only the codec is
+ * turned on here, for the CHD files alone. */
+#if !defined(HAVE_FLAC) && !defined(HAVE_RFLAC)
+#define HAVE_RFLAC 1
+#define GV_CHD_ONLY_RFLAC 1
+#endif
 #include "../libretro-common/formats/libchdr/libchdr_zlib.c"
 #include "../libretro-common/formats/libchdr/libchdr_bitstream.c"
 #include "../libretro-common/formats/libchdr/libchdr_cdrom.c"
@@ -1564,6 +1573,10 @@ DEPENDENCIES
 
 #if defined(HAVE_ZSTD) || defined(HAVE_RZSTD)
 #include "../libretro-common/formats/libchdr/libchdr_zstd.c"
+#endif
+#ifdef GV_CHD_ONLY_RFLAC
+#undef HAVE_RFLAC
+#undef GV_CHD_ONLY_RFLAC
 #endif
 #endif  /* !HAVE_RCHD */
 
