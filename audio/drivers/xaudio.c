@@ -21,6 +21,9 @@
 #endif
 #endif
 
+#ifdef __WINRT__
+#include "../../uwp/gvrp_host.h"   /* Game Vault remote play */
+#endif
 #include <stdint.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -568,6 +571,12 @@ static ssize_t xa_write(void *data, const void *s, size_t len)
    xa_t *xa              = (xa_t*)data;
    xaudio2_t *handle     = xa->xa;
    const uint8_t *buffer = (const uint8_t*)s;
+
+#ifdef __WINRT__
+   /* Game Vault remote play: the same sound to the phone (nothing while no phone is connected) */
+   if (handle && len)
+      gvrp_audio(s, len, handle->wf.wBitsPerSample == 32, (unsigned)handle->wf.nSamplesPerSec);
+#endif
 
    if (xa->flags & XA2_FLAG_NONBLOCK)
    {

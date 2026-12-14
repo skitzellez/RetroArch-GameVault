@@ -551,6 +551,54 @@ static int16_t xinput_joypad_state_func(
    return ret;
 }
 
+#ifdef __WINRT__
+#include "../../uwp/gvrp_host.h"
+
+extern input_device_driver_t xinput_joypad;
+static bool xinput_remote_port0;   /* set while a phone's pad is player 1 (gv remote play) */
+
+/* Game Vault remote play: the phone's controller joins player 1's pad (a button is down when either holds it, a
+ * stick follows whichever is pushed further); with no controller on the TV the phone is player 1 alone. */
+static void xinput_joypad_remote(void)
+{
+   static const WORD bits[14] = {
+      XINPUT_GAMEPAD_A, XINPUT_GAMEPAD_B, XINPUT_GAMEPAD_X, XINPUT_GAMEPAD_Y,
+      XINPUT_GAMEPAD_LEFT_SHOULDER, XINPUT_GAMEPAD_RIGHT_SHOULDER, XINPUT_GAMEPAD_BACK, XINPUT_GAMEPAD_START,
+      XINPUT_GAMEPAD_LEFT_THUMB, XINPUT_GAMEPAD_RIGHT_THUMB, XINPUT_GAMEPAD_DPAD_UP, XINPUT_GAMEPAD_DPAD_DOWN,
+      XINPUT_GAMEPAD_DPAD_LEFT, XINPUT_GAMEPAD_DPAD_RIGHT };
+   static bool announced;
+   gvrp_pad_state p;
+   xinput_remote_port0 = false;
+   XINPUT_GAMEPAD *g;
+   int b;
+   if (!gvrp_pad(&p))
+      return;
+   xinput_remote_port0 = true;   /* the phone holds player 1: the poll must not unplug it again (12-14) */
+   if (!g_xinput_states[0].connected)
+   {
+      g_xinput_states[0].connected = true;
+      memset(&g_xinput_states[0].xstate, 0, sizeof(g_xinput_states[0].xstate));
+      if (!announced)
+      {
+         announced = true;
+         input_autoconfigure_connect("XInput Controller (User 1)", NULL, NULL, xinput_joypad.ident, 0, 0, 0);
+      }
+   }
+   g = &g_xinput_states[0].xstate.Gamepad;
+   for (b = 0; b < 14; b++)
+      if (p.buttons & (1 << b))
+         g->wButtons |= bits[b];
+   if (p.lt > g->bLeftTrigger)  g->bLeftTrigger  = p.lt;
+   if (p.rt > g->bRightTrigger) g->bRightTrigger = p.rt;
+#define GVRP_FURTHER(a, b) (abs((int)(a)) > abs((int)(b)) ? (a) : (b))
+   g->sThumbLX = GVRP_FURTHER(p.lx, g->sThumbLX);
+   g->sThumbLY = GVRP_FURTHER(p.ly, g->sThumbLY);
+   g->sThumbRX = GVRP_FURTHER(p.rx, g->sThumbRX);
+   g->sThumbRY = GVRP_FURTHER(p.ry, g->sThumbRY);
+#undef GVRP_FURTHER
+}
+#endif
+
 static void xinput_joypad_poll(void)
 {
    int i;
@@ -636,6 +684,12 @@ static void xinput_joypad_poll(void)
          memset(&state->xstate, 0, sizeof(state->xstate));
       }
 
+#ifdef __WINRT__
+      /* a phone plays as player 1 and no controller is on the TV: no "disconnected" for it every frame (the
+       * phone's buttons were dropped that way) */
+      if (i == 0 && !new_connected && xinput_remote_port0)
+         continue;
+#endif
       if (new_connected != state->connected)
       {
          /* Normally, dinput handles device insertion/removal for us, but
@@ -656,6 +710,9 @@ static void xinput_joypad_poll(void)
             input_autoconfigure_disconnect(i, xinput_joypad_name(i));
       }
    }
+#ifdef __WINRT__
+   xinput_joypad_remote();
+#endif
 }
 
 static bool xinput_joypad_rumble(unsigned pad,

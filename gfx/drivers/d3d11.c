@@ -72,6 +72,9 @@
  * constants used by pass state.  The actual slang_process() call
  * sites remain guarded with HAVE_SLANG+HAVE_SPIRV_CROSS. */
 #include "../drivers_shader/slang_process.h"
+#ifdef __WINRT__
+#include "../../uwp/gvrp_host.h"   /* Game Vault remote play */
+#endif
 #ifdef HAVE_THREADS
 #include "../video_thread_wrapper.h"
 #endif
@@ -3084,6 +3087,10 @@ static bool d3d11_init_swapchain(d3d11_video_t* d3d11,
 #if defined(DEBUG) && !defined(__MINGW32__) && !defined(__MINGW64__)
    flags                                  |= D3D11_CREATE_DEVICE_DEBUG;
 #endif
+#ifdef __WINRT__
+   /* Game Vault remote play: the hardware video encoder and the colour conversion need it (uwp/gvrp_host.cpp) */
+   flags                                  |= D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
+#endif
 
    if (*cached_device && *cached_context)
    {
@@ -3101,7 +3108,17 @@ static bool d3d11_init_swapchain(d3d11_video_t* d3d11,
                   D3D_DRIVER_TYPE_HARDWARE, NULL, flags,
                   requested_feature_levels, number_feature_levels,
                   D3D11_SDK_VERSION, &d3d11->device,
-                  &d3d11->supportedFeatureLevel, &d3d11->context)))
+                  &d3d11->supportedFeatureLevel, &d3d11->context))
+#ifdef __WINRT__
+          /* without video support, as before (remote play then has no picture) */
+          && FAILED(D3D11CreateDevice(
+                  (IDXGIAdapter*)d3d11->adapter,
+                  D3D_DRIVER_TYPE_HARDWARE, NULL, flags & ~D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+                  requested_feature_levels, number_feature_levels,
+                  D3D11_SDK_VERSION, &d3d11->device,
+                  &d3d11->supportedFeatureLevel, &d3d11->context))
+#endif
+         )
          return false;
       switch (d3d11->supportedFeatureLevel)
       {
@@ -5128,6 +5145,21 @@ static bool d3d11_gfx_frame(
       context->lpVtbl->RSSetState(context, d3d11->scissor_enabled);
       context->lpVtbl->IASetPrimitiveTopology(context,
             D3D11_PRIMITIVE_TOPOLOGY_POINTLIST);
+   }
+#endif
+
+#ifdef __WINRT__
+   /* Game Vault remote play: this frame's picture to the phone (nothing while no phone is connected) */
+   if (gvrp_active())
+   {
+      D3D11Texture2D back_buffer = NULL;
+      d3d11->swapChain->lpVtbl->GetBuffer(d3d11->swapChain, 0,
+            uuidof(ID3D11Texture2D), (void**)&back_buffer);
+      if (back_buffer)
+      {
+         gvrp_frame_d3d11(d3d11->device, d3d11->context, back_buffer);
+         Release(back_buffer);
+      }
    }
 #endif
 

@@ -84,6 +84,9 @@ static void ResumeForget(void);
 static void ResumeLeft(bool left);
 static void ControlsTick(void);
 static void TitleShotTick(void);
+static void GvRemoteTick(void);   /* gv_remote.inc: remote play */
+static void GvRemoteStop(void);
+static void GvRemoteNote(const char *line);
 #ifdef GV_A3_FEATURES   /* gamerdad-a3: screen style, seats, Kid mode (gv_play.inc) */
 static void GvPlayTick(void);     /* gv_play.inc: screen style, seats, Kid mode */
 static void GvTrackTick(void);    /* gv_play.inc: Game Vault tracker (frame times into retroarch.log) */
@@ -708,6 +711,7 @@ void App::Run()
       TitleShotTick();
 
       GvCheatsTick();
+      GvRemoteTick();
 
 #ifdef GV_A3_FEATURES   /* gamerdad-a3: screen style, seats, Kid mode (gv_play.inc) */
       GvPlayTick();
@@ -742,7 +746,10 @@ void App::Uninitialize()
 #else
    ResumeForget();   /* quit the normal way: nothing to take the player back to */
 #endif
+   GvRemoteStop();
+   GvRemoteNote("quit: closing RetroArch");
    main_exit(NULL);
+   GvRemoteNote(m_launchOnExit.empty() ? "quit: closed, nothing to open" : "quit: closed, opening Game Vault");
 
    /* If this instance of RetroArch was started from another app/frontend
     * and the frontend passed "launchOnExit" parameter:
@@ -766,6 +773,7 @@ void App::Uninitialize()
       }
       catch (winrt::hresult_error const&)
       {
+         GvRemoteNote("quit: Game Vault could not be opened");
       }
    }
 }
@@ -1007,6 +1015,7 @@ static std::string ReadSmallFile(const std::string &path)
 #ifdef GV_A3_FEATURES   /* gamerdad-a3: screen style, seats, Kid mode (gv_play.inc) */
 #include "gv_cheats.inc"   /* Game Vault: a game's cheats found by themselves (libretro cheat database) */
 #include "gv_play.inc"   /* Game Vault: screen style, Who's playing? seats, Kid mode's play time */
+#include "gv_remote.inc"   /* Game Vault: remote play, the picture to a phone and its controller back */
 #endif
 
 /* Game Vault "never lose a run": while a game plays, a save state is written in the background every 2 minutes
@@ -2321,6 +2330,8 @@ void App::ParseProtocolArgs(IActivatedEventArgs const& args, int *argc, std::vec
             ;   /* gv_res.inc */
          else if (arg.Name() == L"titleshot")
             s_titleshot = arg.Value() == L"1";
+         else if (arg.Name() == L"remote")
+            GvRemoteArg(std::wstring(arg.Value()));
 #ifdef GV_A3_FEATURES   /* gamerdad-a3: screen style, seats, Kid mode (gv_play.inc) */
          else
             GvPlayArg(arg.Name(), arg.Value());
