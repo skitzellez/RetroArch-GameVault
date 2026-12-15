@@ -264,6 +264,15 @@ struct Host {
    ID3D11VideoProcessorEnumerator *vpe = nullptr;
    ID3D11VideoProcessor *vp = nullptr;
    ID3D11Texture2D *copy = nullptr;            // the game's picture, copied (the back buffer cannot be read as is)
+   // The game's device changed (RetroArch restarts its video driver when a core changes its screen size, e.g. DOS,
+   // DS): the encoder stays on the first device, and each frame comes across through a texture both devices share,
+   // passed between them with a keyed mutex (key 0: the game's turn to write, key 1: ours to read).
+   ID3D11Device *foreignDev = nullptr;
+   ID3D11Texture2D *sharedOurs = nullptr, *sharedTheirs = nullptr;
+   IDXGIKeyedMutex *kmOurs = nullptr, *kmTheirs = nullptr;
+   UINT sharedW = 0, sharedH = 0;
+   DXGI_FORMAT sharedFmt = DXGI_FORMAT_UNKNOWN;
+   bool sharedPending = false;                 // the game wrote one we did not take yet
    ID3D11VideoProcessorInputView *copyView = nullptr;
    UINT copyW = 0, copyH = 0;
    DXGI_FORMAT copyFmt = DXGI_FORMAT_UNKNOWN;
@@ -674,12 +683,76 @@ struct Host {
       }
    }
 
+   void FreeShared() {
+      Rel(kmOurs);
+      Rel(kmTheirs);
+      Rel(sharedOurs);
+      Rel(sharedTheirs);
+      sharedPending = false;
+   }
+
+   // the shared texture for a frame of the game's (new) device d, like sd
+   bool Foreign(ID3D11Device *d, const D3D11_TEXTURE2D_DESC &sd) {
+      if (foreignDev != d) {
+         FreeShared();
+         Rel(foreignDev);
+         foreignDev = d;
+         foreignDev->AddRef();
+         Log("the game's device changed: the picture now comes across from the new one");
+      }
+      if (sharedOurs && sharedW == sd.Width && sharedH == sd.Height && sharedFmt == sd.Format) return true;
+      FreeShared();
+      D3D11_TEXTURE2D_DESC td = {};
+      td.Width = sd.Width;
+      td.Height = sd.Height;
+      td.MipLevels = 1;
+      td.ArraySize = 1;
+      td.Format = sd.Format;
+      td.SampleDesc.Count = 1;
+      td.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+      td.MiscFlags = D3D11_RESOURCE_MISC_SHARED_KEYEDMUTEX;
+      HANDLE h = nullptr;
+      IDXGIResource *r = nullptr;
+      HRESULT hr = dev->CreateTexture2D(&td, nullptr, &sharedOurs);
+      if (SUCCEEDED(hr)) hr = sharedOurs->QueryInterface(IID_PPV_ARGS(&r));
+      if (SUCCEEDED(hr)) hr = r->GetSharedHandle(&h);
+      Rel(r);
+      if (SUCCEEDED(hr)) hr = d->OpenSharedResource(h, IID_PPV_ARGS(&sharedTheirs));
+      if (SUCCEEDED(hr)) hr = sharedOurs->QueryInterface(IID_PPV_ARGS(&kmOurs));
+      if (SUCCEEDED(hr)) hr = sharedTheirs->QueryInterface(IID_PPV_ARGS(&kmTheirs));
+      if (FAILED(hr)) {
+         Log(Fmt("the game's device changed and its picture cannot be shared (%ux%u, format %d, 0x%08lx); stream stopped",
+                 sd.Width, sd.Height, int(sd.Format), hr));
+         FreeShared();
+         return false;
+      }
+      sharedW = sd.Width;
+      sharedH = sd.Height;
+      sharedFmt = sd.Format;
+      return true;
+   }
+
+   // the frame of the new device into our copy: false when it is not there yet (the frame is skipped)
+   bool CopyAcross(ID3D11DeviceContext *c, ID3D11Texture2D *src) {
+      if (!sharedPending) {
+         if (kmTheirs->AcquireSync(0, 20) != S_OK) return false;
+         c->CopyResource(sharedTheirs, src);
+         kmTheirs->ReleaseSync(1);
+         c->Flush();
+         sharedPending = true;
+      }
+      if (kmOurs->AcquireSync(1, 20) != S_OK) return false;   // the next frame tries again
+      ctx->CopyResource(copy, sharedOurs);
+      kmOurs->ReleaseSync(0);
+      sharedPending = false;
+      return true;
+   }
+
    // ---- the drawing thread's part ----
    bool Prepare(ID3D11Device *d, ID3D11DeviceContext *c, ID3D11Texture2D *src) {
       D3D11_TEXTURE2D_DESC sd;
       src->GetDesc(&sd);
-      if (dev && dev != d) {
-         Log("the game's device changed; stream stopped");
+      if (dev && dev != d && !Foreign(d, sd)) {
          failed = true;
          return false;
       }
@@ -781,8 +854,12 @@ struct Host {
          if (++busySkips == 180 && !sentFrames) Log("the encoder has not asked for a frame in 3 s");
          return;
       }
+      if (d != dev) {
+         if (!CopyAcross(c, src)) return;
+      } else {
+         c->CopyResource(copy, src);
+      }
       lastFrameUs = now;
-      c->CopyResource(copy, src);
       int i = ringNext;
       ringNext = (ringNext + 1) % kRing;
       D3D11_VIDEO_PROCESSOR_STREAM st = {};
@@ -842,6 +919,8 @@ struct Host {
       }
       Rel(copyView);
       Rel(copy);
+      FreeShared();
+      Rel(foreignDev);
       Rel(vp);
       Rel(vpe);
       Rel(vctx);
