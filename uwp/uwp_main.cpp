@@ -405,6 +405,10 @@ extern "C" void *uwp_core_from_folder(const char *path)
 {
    if (!GvCoresFromDrive())
       return nullptr;
+   /* an online room's build (cores\netplay\<commit>\<core>) is in the package: the folder's core of the same file
+    * name is another build, and a room needs the very same one on both sides */
+   if (strstr(path, "netplay\\") || strstr(path, "netplay/"))
+      return nullptr;
    const char *name = path;
    for (const char *p = path; *p; p++)
       if (*p == '\\' || *p == '/')
