@@ -537,6 +537,49 @@ static void gv_daily_result(const rc_client_leaderboard_t* lboard,
          rc_client_get_hardcore_enabled(rcheevos_locals.client) ? 1 : 0, (unsigned)game->id);
    gv_daily_write(line);
 }
+
+/* Game Vault Achievements: the counted achievements of this game (27/30 stars) for Game Vault's "Almost There"
+ * (uwp/gv_progress.inc). Every 20 seconds and when the game closes, on the main thread. */
+extern void gv_progress_begin(unsigned game, const char *title, const char *user);
+extern void gv_progress_add(unsigned id, float percent, const char *count, const char *badge, const char *title);
+extern void gv_progress_unlocked(unsigned id);
+extern void gv_progress_end(void);
+static retro_time_t gv_progress_at;
+static void gv_progress_report(bool now)
+{
+   uint32_t i, j;
+   rc_client_achievement_list_t *list;
+   const rc_client_game_t *game;
+   const rc_client_user_t *user;
+   const retro_time_t t = cpu_features_get_time_usec();
+   if (!now && t - gv_progress_at < 20000000)
+      return;
+   gv_progress_at = t;
+   if (!rcheevos_locals.client || !rc_client_is_game_loaded(rcheevos_locals.client)
+         || rcheevos_locals.memory.count == 0)
+      return;
+   game = rc_client_get_game_info(rcheevos_locals.client);
+   user = rc_client_get_user_info(rcheevos_locals.client);
+   if (!game || !game->id || !user || !user->username)
+      return;
+   list = rc_client_create_achievement_list(rcheevos_locals.client, RC_CLIENT_ACHIEVEMENT_CATEGORY_CORE,
+         RC_CLIENT_ACHIEVEMENT_LIST_GROUPING_LOCK_STATE);
+   if (!list)
+      return;
+   gv_progress_begin((unsigned)game->id, game->title, user->username);
+   for (i = 0; i < list->num_buckets; i++)
+      for (j = 0; j < list->buckets[i].num_achievements; j++)
+      {
+         const rc_client_achievement_t *a = list->buckets[i].achievements[j];
+         if (a->state == RC_CLIENT_ACHIEVEMENT_STATE_UNLOCKED)
+            gv_progress_unlocked((unsigned)a->id);
+         else if (a->state == RC_CLIENT_ACHIEVEMENT_STATE_ACTIVE && a->measured_progress[0]
+               && a->measured_percent > 0.0f && a->measured_percent < 100.0f)
+            gv_progress_add((unsigned)a->id, a->measured_percent, a->measured_progress, a->badge_name, a->title);
+      }
+   gv_progress_end();
+   rc_client_destroy_achievement_list(list);
+}
 #endif
 
 static void rcheevos_lboard_submitted(const rc_client_leaderboard_t* lboard,
@@ -873,6 +916,10 @@ bool rcheevos_unload(void)
    gfx_widget_set_cheevos_set_loading(false);
 #endif
 
+#ifdef __WINRT__
+   if (was_loaded)
+      gv_progress_report(true);
+#endif
    rc_client_unload_game(rcheevos_locals.client);
 
 #ifdef HAVE_THREADS
@@ -1203,7 +1250,12 @@ void rcheevos_test(void)
 #endif
 
    if (rcheevos_locals.memory.count != 0)
+   {
       rc_client_do_frame(rcheevos_locals.client);
+#ifdef __WINRT__
+      gv_progress_report(false);
+#endif
+   }
    else
       rc_client_idle(rcheevos_locals.client);
 }

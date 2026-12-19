@@ -42,6 +42,7 @@
 #include <retro_timers.h>
 #include <file/file_path.h>
 #include <sstream>
+#include <map>
 #include <iomanip>
 #include <chrono>
 #include <thread>
@@ -867,6 +868,7 @@ static void ReadNetCred(void)
 
 #include "gv_cheevos.inc"   /* Game Vault: RetroAchievements account from Game Vault (cheevos=) */
 #include "gv_daily.inc"   /* Game Vault: Daily Challenge leaderboard runs for Game Vault */
+#include "gv_progress.inc"   /* Game Vault: counted achievements for Game Vault's Almost There */
 
 extern "C" void uwp_gamevault_smb_override(struct smb_settings *cfg)
 {
