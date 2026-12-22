@@ -89,11 +89,48 @@ static void Note(LPCWSTR what, LPCWSTR name, DWORD err)
 static HANDLE CreateFileW_FromApp_Try(LPCWSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa,
       DWORD disposition, DWORD flags, HANDLE templ);
 
+/* Game Vault (12-21): the broker refuses to make some file types new on a USB drive (DOSBox Pure's Windows 9x disk,
+ * "<game>.vhd": error 5), while making the file under another name and renaming it is allowed (Game Vault's own
+ * writes do that). A new file that is refused is made that way, then opened as asked. */
+static HANDLE MakeThenOpen(LPCWSTR name, DWORD access, DWORD share, DWORD disposition, DWORD flags)
+{
+   if (disposition != CREATE_NEW && disposition != CREATE_ALWAYS && disposition != OPEN_ALWAYS)
+      return INVALID_HANDLE_VALUE;
+   WIN32_FILE_ATTRIBUTE_DATA there;
+   if (GetFileAttributesExFromAppW(name, GetFileExInfoStandard, &there))
+      return INVALID_HANDLE_VALUE;   /* it is there already: not a new file */
+   std::wstring tmp = std::wstring(name) + L".gvnew";
+   HANDLE t = CreateFileFromAppW(tmp.c_str(), GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
+   if (t == INVALID_HANDLE_VALUE)
+      return INVALID_HANDLE_VALUE;
+   CloseHandle(t);
+   if (!MoveFileFromAppW(tmp.c_str(), name))
+   {
+      DeleteFileFromAppW(tmp.c_str());
+      return INVALID_HANDLE_VALUE;
+   }
+   DWORD plain = flags & (0xFFFF | FILE_FLAG_SEQUENTIAL_SCAN | FILE_FLAG_RANDOM_ACCESS | FILE_FLAG_BACKUP_SEMANTICS);
+   HANDLE h = CreateFileFromAppW(name, access, share, NULL, OPEN_EXISTING, plain, NULL);
+   if (h == INVALID_HANDLE_VALUE)
+      DeleteFileFromAppW(name);   /* do not leave an empty file behind */
+   return h;
+}
+
 HANDLE WINAPI CreateFileW_FromApp(LPCWSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa,
       DWORD disposition, DWORD flags, HANDLE templ)
 {
    name     = Plain(name);
    HANDLE h = CreateFileW_FromApp_Try(name, access, share, sa, disposition, flags, templ);
+   if (h == INVALID_HANDLE_VALUE && GetLastError() == ERROR_ACCESS_DENIED)
+   {
+      HANDLE made = MakeThenOpen(name, access, share, disposition, flags);
+      if (made != INVALID_HANDLE_VALUE)
+      {
+         Note(L"CreateFileW refused, made by rename instead", name, ERROR_ACCESS_DENIED);
+         return made;
+      }
+      SetLastError(ERROR_ACCESS_DENIED);
+   }
    if (h == INVALID_HANDLE_VALUE)
    {
       DWORD err = GetLastError();
