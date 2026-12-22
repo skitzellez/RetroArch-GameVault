@@ -794,6 +794,20 @@ static std::string s_home;
  * saopaulo, singapore) makes a hosted room go through that RetroArch relay server: a console cannot open a port on
  * the player's router. */
 static std::string s_relay;
+/* A private room ("room="), hosted for friends only and never in the public lobby: "direct", or our own server as
+ * "<address>|<port>" (Game Vault for PC runs one). */
+static std::string s_room;
+
+static std::string RoomText(void)
+{
+   if (s_room.empty())
+      return std::string();
+   std::string text = "netplay_public_announce = \"false\"\nnetplay_nat_traversal = \"false\"\n";
+   if (s_room == "direct")
+      return text + "netplay_use_mitm_server = \"false\"\n";
+   return text + "netplay_use_mitm_server = \"true\"\nnetplay_mitm_server = \"custom\"\n"
+          "netplay_custom_mitm_server = \"" + s_room + "\"\n";
+}
 /* Game Vault: a game on a PC's shared folder or a NAS comes as "smb://<server>/<share>/<path>" and is read straight
  * from there (RetroArch's own SMB client, libretro-common/vfs/vfs_implementation_smb.c) instead of being copied to
  * the console first. The sign-in comes as "netcred": a one-time file in the folder only Game Vault and its
@@ -1651,6 +1665,13 @@ static void HomeBeforeStart(std::vector<std::string> *args)
    if (!s_relay.empty())   /* a room hosted from Game Vault's Online tab */
       text += "netplay_use_mitm_server = \"true\"\nnetplay_mitm_server = \"" + s_relay + "\"\n"
               "netplay_public_announce = \"true\"\n";
+   text += RoomText();
+   /* the port to join is taken from the settings when they are read again after the command line: --port alone was
+    * lost for a room that is not on 55435 */
+   for (size_t i = 0; i + 1 < args->size(); i++)
+      if ((*args)[i] == "--port" && !(*args)[i + 1].empty() && (*args)[i + 1].size() <= 5 &&
+            (*args)[i + 1].find_first_not_of("0123456789") == std::string::npos)
+         text += "netplay_ip_port = \"" + (*args)[i + 1] + "\"\n";
    std::string multitap = MultitapChange();
    if (!multitap.empty())
       text += "input_libretro_device_p2 = \"" + multitap + "\"\n";
@@ -1844,6 +1865,19 @@ void App::OnActivated(CoreApplicationView const& applicationView, IActivatedEven
                   configuration_set_bool(settings, settings->bools.netplay_use_mitm_server, true);
                   configuration_set_string(settings, settings->arrays.netplay_mitm_server, s_relay.c_str());
                   configuration_set_bool(settings, settings->bools.netplay_public_announce, true);
+               }
+               if (!s_room.empty())
+               {
+                  bool own = s_room != "direct";
+                  configuration_set_bool(settings, settings->bools.netplay_public_announce, false);
+                  configuration_set_bool(settings, settings->bools.netplay_nat_traversal, false);
+                  configuration_set_bool(settings, settings->bools.netplay_use_mitm_server, own);
+                  if (own)
+                  {
+                     configuration_set_string(settings, settings->arrays.netplay_mitm_server, "custom");
+                     configuration_set_string(settings, settings->paths.netplay_custom_mitm_server, s_room.c_str());
+                  }
+                  RARCH_LOG("[Game Vault] A private room (%s)\n", own ? "our own server" : "direct");
                }
                netplay_driver_ctl(RARCH_NETPLAY_CTL_ENABLE_SERVER, NULL);
                RARCH_LOG("[Game Vault] Hosting a room (relay %s)\n", s_relay.empty() ? "none" : s_relay.c_str());
@@ -2262,7 +2296,7 @@ void App::ParseProtocolArgs(IActivatedEventArgs const& args, int *argc, std::vec
    if (args.Kind() == ActivationKind::Protocol)
    {
       unsigned i;
-      std::string home, relay;
+      std::string home, relay, room;
       s_resume_load = false;   /* resume=1 below, for this start only */
       s_no_resume   = false;   /* noresume=1 too */
       s_msx_machine.clear();   /* msx= too */
@@ -2318,6 +2352,8 @@ void App::ParseProtocolArgs(IActivatedEventArgs const& args, int *argc, std::vec
             s_netcred_file = winrt::to_string(arg.Value());
          else if (arg.Name() == L"relay")
             relay = winrt::to_string(arg.Value());
+         else if (arg.Name() == L"room")
+            room = winrt::to_string(arg.Value());
          else if (arg.Name() == L"multitap")
             multitap = arg.Value() == L"1";
          else if (arg.Name() == L"resume")
@@ -2352,6 +2388,11 @@ void App::ParseProtocolArgs(IActivatedEventArgs const& args, int *argc, std::vec
       for (char c : relay)
          letters = letters && c >= 'a' && c <= 'z';
       s_relay = letters ? relay : std::string();
+      /* an address and a port, nothing else (it goes into a settings file too) */
+      bool address = room.size() <= 90;
+      for (char c : room)
+         address = address && (isalnum((unsigned char)c) || c == '.' || c == '-' || c == '|');
+      s_room = address ? room : std::string();
       s_multitap = multitap;
    }
 
