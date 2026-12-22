@@ -148,7 +148,27 @@ public final class PlayActivity extends Activity
       if (cfg != null)
          touchControls(cfg, in.getStringExtra("CONTROLS"));
       if ("1".equals(in.getStringExtra("NETPLAY_HOST")) && cfg != null)
-         hostThroughRelay(cfg, in.getStringExtra("NETPLAY_RELAY"));
+      {
+         String room = in.getStringExtra("NETPLAY_ROOM");
+         if (room == null)
+            hostThroughRelay(cfg, in.getStringExtra("NETPLAY_RELAY"));
+         else if (!hostPrivate(cfg, room))
+         {
+            /* never a room for everyone where a private one was asked for */
+            Toast.makeText(this, "The private room could not be opened.", Toast.LENGTH_LONG).show();
+            finish();
+            return;
+         }
+      }
+      else if (in.getStringExtra("NETPLAY_CONNECT") != null && cfg != null)
+      {
+         /* the port to join is read from the settings after the command line: --port alone was lost for a room that
+          * is not on 55435 */
+         String port = in.getStringExtra("NETPLAY_PORT");
+         java.util.Map<String, String> set = new java.util.LinkedHashMap<>();
+         set.put("netplay_ip_port", port != null && port.matches("[0-9]{1,5}") ? port : "55435");
+         setKeys(cfg, set);
+      }
 
       Intent i = new Intent(this, RetroActivityFuture.class);
       if (in.getExtras() != null)
@@ -239,6 +259,29 @@ public final class PlayActivity extends Activity
          Log.w(TAG, "core list: " + e);
       }
       return out;
+   }
+
+   /* A private room, for friends only and never in the public lobby: "direct", or our own server's "<address>|<port>"
+    * (Game Vault for PC runs one). False: not set up, so the game must not start as a host. */
+   private static boolean hostPrivate(File cfg, String room)
+   {
+      if (!room.matches("direct|[A-Za-z0-9.-]{1,64}\\|[0-9]{1,5}"))
+         return false;
+      boolean own = !room.equals("direct");
+      java.util.Map<String, String> set = new java.util.LinkedHashMap<>();
+      set.put("netplay_public_announce", "false");
+      set.put("netplay_nat_traversal", "false");
+      set.put("netplay_ip_port", "55435");
+      set.put("netplay_use_mitm_server", own ? "true" : "false");
+      if (own)
+      {
+         set.put("netplay_mitm_server", "custom");
+         set.put("netplay_custom_mitm_server", room);
+      }
+      if (!setKeys(cfg, set))
+         return false;
+      Log.i(TAG, "hosting a private room " + (own ? "through our own server" : "directly"));
+      return true;
    }
 
    /* A hosted room goes through one of RetroArch's relay servers (a phone cannot open a port on the router) and is
