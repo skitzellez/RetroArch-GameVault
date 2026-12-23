@@ -12,6 +12,7 @@ package com.retroarch.browser.gamevault;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
@@ -146,6 +147,8 @@ public final class PlayActivity extends Activity
          setKeys(cfg, set);
       }
       if (cfg != null)
+         achievements(cfg, in);
+      if (cfg != null)
          touchControls(cfg, in.getStringExtra("CONTROLS"));
       if ("1".equals(in.getStringExtra("NETPLAY_HOST")) && cfg != null)
       {
@@ -174,6 +177,8 @@ public final class PlayActivity extends Activity
       if (in.getExtras() != null)
          i.putExtras(in.getExtras());       /* REFRESH, QUITFOCUS ... pass through */
       i.removeExtra("CORE");
+      i.removeExtra("CHEEVOS_USER");         /* in the settings file by now */
+      i.removeExtra("CHEEVOS_TOKEN");
       if (core != null)
       {
          /* the core itself in the app's native folder; the link in cores/ only where that is missing */
@@ -259,6 +264,64 @@ public final class PlayActivity extends Activity
          Log.w(TAG, "core list: " + e);
       }
       return out;
+   }
+
+   /* The player's RetroAchievements sign-in from Game Vault (name + login token, never the password). A Daily Challenge
+    * start (DAILY=1) is in hardcore mode and writes the runs RetroAchievements has taken to a file Game Vault reads.
+    * Without these extras the player's own achievement settings stay as they are; CHEEVOS_OFF=1: signed out there. */
+   private void achievements(File cfg, Intent in)
+   {
+      boolean daily = "1".equals(in.getStringExtra("DAILY"));
+      String user   = in.getStringExtra("CHEEVOS_USER");
+      String token  = in.getStringExtra("CHEEVOS_TOKEN");
+      java.util.Map<String, String> set = new java.util.LinkedHashMap<>();
+      /* the player's own hardcore choice from before a Daily Challenge, back at the next other start */
+      SharedPreferences own = getSharedPreferences("achievements", MODE_PRIVATE);
+      if (user != null && token != null && user.matches("[A-Za-z0-9_]{2,32}") && token.matches("[A-Za-z0-9]{8,128}"))
+      {
+         set.put("cheevos_enable", "true");
+         set.put("cheevos_username", user);
+         set.put("cheevos_password", "");
+         set.put("cheevos_token", token);
+         /* the first sign-in from Game Vault starts without hardcore mode, so save states go on working */
+         if (!daily && !"true".equals(getKey(cfg, "cheevos_enable")) && !own.contains("hardcore"))
+            set.put("cheevos_hardcore_mode_enable", "false");
+      }
+      else if ("1".equals(in.getStringExtra("CHEEVOS_OFF")))
+      {
+         set.put("cheevos_enable", "false");
+         set.put("cheevos_username", "");
+         set.put("cheevos_password", "");
+         set.put("cheevos_token", "");
+      }
+      if (daily)
+      {
+         if (!own.contains("hardcore"))
+            own.edit().putString("hardcore", "true".equals(getKey(cfg, "cheevos_enable"))
+               && !"false".equals(getKey(cfg, "cheevos_hardcore_mode_enable")) ? "true" : "false").commit();
+         set.put("cheevos_hardcore_mode_enable", "true");
+         set.put("savestate_auto_load", "false");   /* the run starts fresh, and leaves the player's resume point alone */
+         set.put("savestate_auto_save", "false");
+      }
+      else if (own.contains("hardcore"))
+      {
+         set.put("cheevos_hardcore_mode_enable", own.getString("hardcore", "false"));
+         own.edit().remove("hardcore").commit();
+      }
+      if (!set.isEmpty())
+         setKeys(cfg, set);
+      try
+      {
+         if (daily)
+            Os.setenv("GV_DAILY_FILE", new File(Environment.getExternalStorageDirectory(),
+               "GameVault/daily-result.txt").getPath(), true);
+         else
+            Os.unsetenv("GV_DAILY_FILE");
+      }
+      catch (Exception e)
+      {
+         Log.w(TAG, "daily: " + e);
+      }
    }
 
    /* A private room, for friends only and never in the public lobby: "direct", or our own server's "<address>|<port>"

@@ -497,10 +497,51 @@ static void rcheevos_award_achievement(const rc_client_achievement_t* cheevo)
 #endif
 }
 
+#ifdef ANDROID
+#include "../deps/rcheevos/src/rc_client_internal.h"
+#include "gv_lbvalues.h"
+/* Game Vault Daily Challenge: each run RetroAchievements has taken is added as one line to the file named in
+ * GV_DAILY_FILE (PlayActivity sets it for a Daily Challenge start only). Game Vault reads it after the game.
+ * No login token is written. */
+static gv_lbvalues_t gv_daily_values;
+static void gv_daily_sent(const rc_client_leaderboard_t* lboard)
+{
+   const rc_client_leaderboard_info_t *info = (const rc_client_leaderboard_info_t*)lboard;
+   if (lboard)
+      gv_lbvalues_sent(&gv_daily_values, lboard->id, info->value, info->format);
+}
+static void gv_daily_result(const rc_client_leaderboard_t* lboard,
+      const rc_client_leaderboard_scoreboard_t* scoreboard)
+{
+   FILE *f;
+   int32_t value;
+   const char *path             = getenv("GV_DAILY_FILE");
+   const rc_client_game_t *game = rc_client_get_game_info(rcheevos_locals.client);
+   const rc_client_user_t *user = rc_client_get_user_info(rcheevos_locals.client);
+   if (!path || !*path || !lboard || !scoreboard || !game || !user)
+      return;
+   if (!gv_lbvalues_find(&gv_daily_values, lboard->id, scoreboard->submitted_score, &value))
+      value = ((const rc_client_leaderboard_info_t*)lboard)->value;
+   if (!(f = fopen(path, "a")))
+   {
+      CHEEVOS_LOG(RCHEEVOS_TAG "[Game Vault] Daily Challenge: the result file could not be opened\n");
+      return;
+   }
+   fprintf(f, "lb=%u\tvalue=%d\tshown=%s\tmd5=%s\tuser=%s\trank=%u\tof=%u\thardcore=%d\tgame=%u\n",
+         (unsigned)lboard->id, (int)value, scoreboard->submitted_score, game->hash ? game->hash : "",
+         user->username ? user->username : "", (unsigned)scoreboard->new_rank, (unsigned)scoreboard->num_entries,
+         rc_client_get_hardcore_enabled(rcheevos_locals.client) ? 1 : 0, (unsigned)game->id);
+   fclose(f);
+}
+#endif
+
 static void rcheevos_lboard_submitted(const rc_client_leaderboard_t* lboard,
       const rc_client_leaderboard_scoreboard_t* scoreboard)
 {
    const settings_t* settings = config_get_ptr();
+#ifdef ANDROID
+   gv_daily_result(lboard, scoreboard);
+#endif
    if (lboard && settings->bools.cheevos_visibility_lboard_submit)
    {
       size_t _len;
@@ -697,6 +738,9 @@ static void rcheevos_client_event_handler(const rc_client_event_t* event, rc_cli
       break;
    case RC_CLIENT_EVENT_LEADERBOARD_SUBMITTED:
       /* don't notify on submission - report new rank/best score after submission via SCOREBOARD event */
+#ifdef ANDROID
+      gv_daily_sent(event->leaderboard);
+#endif
       break;
    case RC_CLIENT_EVENT_LEADERBOARD_SCOREBOARD:
       rcheevos_lboard_submitted(event->leaderboard, event->leaderboard_scoreboard);
