@@ -305,6 +305,10 @@ static std::string GvSlug(const std::string &s)
 /* the system's pack, downloaded the first time (on this thread) */
 static std::string GvCheatPack(const std::string &cheat_dir, const std::string &system)
 {
+   /* one at a time: two lookups as a game starts both wrote the same .part file, and the one that lost (error 32,
+    * often the one that counted) found no cheats. The second now finds the file the first one saved. */
+   static std::mutex s_pack_mutex;
+   std::lock_guard<std::mutex> one(s_pack_mutex);
    std::string dir  = cheat_dir + "\\Game Vault packs\\" + kGvCheatPackTag;
    std::string file = dir + "\\" + GvSlug(system) + ".zip";
    WIN32_FILE_ATTRIBUTE_DATA d;

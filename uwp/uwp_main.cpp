@@ -400,24 +400,45 @@ static bool GvCoresFromDrive()
       && !GvCoresFolder().empty();
 }
 
-/* dylib_load: the core with this file name in the cores folder, loaded from memory; null = not there (use the
- * package's) */
-extern "C" void *uwp_core_from_folder(const char *path)
+/* The file of this core in the cores folder; empty = not there */
+static std::wstring GvCoreInFolder(const char *path)
 {
-   if (!GvCoresFromDrive())
-      return nullptr;
+   if (!path || !GvCoresFromDrive())
+      return std::wstring();
    /* an online room's build (cores\netplay\<commit>\<core>) is in the package: the folder's core of the same file
     * name is another build, and a room needs the very same one on both sides */
    if (strstr(path, "netplay\\") || strstr(path, "netplay/"))
-      return nullptr;
+      return std::wstring();
    const char *name = path;
    for (const char *p = path; *p; p++)
       if (*p == '\\' || *p == '/')
          name = p + 1;
    std::wstring file = GvCoresFolder() + L"\\" + std::wstring(winrt::to_hstring(name).c_str());
    WIN32_FILE_ATTRIBUTE_DATA a;
-   if (!GetFileAttributesExFromAppW(file.c_str(), GetFileExInfoStandard, &a))
+   if (!GetFileAttributesExFromAppW(file.c_str(), GetFileExInfoStandard, &a) || !a.nFileSizeLow)
+      return std::wstring();
+   return file;
+}
+
+/* retroarch.c, "-L": a core that is only in the cores folder counts as there. An online room gives RetroArch its core
+ * at the very start (games on their own come later, see held_core), "cores\<core>" was not in the package, and
+ * RetroArch closed at once ("path is not set", 12-23 reports). */
+extern "C" int uwp_core_in_folder(const char *path)
+{
+   return GvCoreInFolder(path).empty() ? 0 : 1;
+}
+
+/* dylib_load: the core with this file name in the cores folder, loaded from memory; null = not there (use the
+ * package's) */
+extern "C" void *uwp_core_from_folder(const char *path)
+{
+   std::wstring file = GvCoreInFolder(path);
+   if (file.empty())
       return nullptr;
+   const char *name = path;
+   for (const char *p = path; *p; p++)
+      if (*p == '\\' || *p == '/')
+         name = p + 1;
    void *lib = g_base->load_module_file(file.c_str());
    RARCH_LOG("[Game Vault] Core %s from %ls: %s.\n", name, GvCoresFolder().c_str(),
          lib ? "loaded from memory" : "NOT loaded (the launcher's log says why), trying the package");

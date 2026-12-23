@@ -7419,6 +7419,18 @@ static void retroarch_parse_input_libretro_path(
       goto end;
    }
 
+#ifdef __WINRT__
+   /* Game Vault: the core is in the cores folder on the games drive (uwp_main.cpp); dylib_load takes it from there */
+   {
+      extern int uwp_core_in_folder(const char *path);
+      if (uwp_core_in_folder(path))
+      {
+         core_path = path;
+         goto end;
+      }
+   }
+#endif
+
    /* If path refers to a core file that does not exist,
     * check for its presence in the user-defined cores
     * directory */
