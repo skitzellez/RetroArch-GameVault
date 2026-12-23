@@ -304,7 +304,11 @@ libretro_vfs_implementation_file* retro_vfs_file_open_impl(
     wchar_t                       *path_wide = NULL;
     int                                flags = 0;
     const char                     *mode_str = NULL;
-    libretro_vfs_implementation_file* stream =
+    /* Game Vault: a core asking for a file without a name gets "not there" (std::filesystem would throw) */
+    libretro_vfs_implementation_file* stream = NULL;
+    if (!path || !*path)
+        return NULL;
+    stream =
         (libretro_vfs_implementation_file*)
         malloc(sizeof(*stream));
 

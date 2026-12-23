@@ -510,15 +510,14 @@ static void rcheevos_award_achievement(const rc_client_achievement_t* cheevo)
 /* Game Vault Daily Challenge: each run RetroAchievements has taken goes into a small file Game Vault reads
  * (uwp/gv_daily.inc). Game Vault decides if it is today's challenge and sends it to its leaderboard. */
 extern void gv_daily_write(const char *line);
-/* the value is taken when the run is sent (the server's answer comes later, when a new run may have started) */
-static uint32_t gv_daily_sent_lb;
-static int32_t gv_daily_sent_value;
+/* the values are kept when the runs are sent: the answers come later, when the game may have reset its score */
+#include "../uwp/gv_lbvalues.h"
+static gv_lbvalues_t gv_daily_values;
 static void gv_daily_sent(const rc_client_leaderboard_t* lboard)
 {
-   if (!lboard)
-      return;
-   gv_daily_sent_lb    = lboard->id;
-   gv_daily_sent_value = ((const rc_client_leaderboard_info_t*)lboard)->value;
+   const rc_client_leaderboard_info_t *info = (const rc_client_leaderboard_info_t*)lboard;
+   if (lboard)
+      gv_lbvalues_sent(&gv_daily_values, lboard->id, info->value, info->format);
 }
 static void gv_daily_result(const rc_client_leaderboard_t* lboard,
       const rc_client_leaderboard_scoreboard_t* scoreboard)
@@ -529,8 +528,12 @@ static void gv_daily_result(const rc_client_leaderboard_t* lboard,
    int32_t value;
    if (!lboard || !scoreboard || !game || !user)
       return;
-   value = gv_daily_sent_lb == lboard->id ? gv_daily_sent_value
-         : ((const rc_client_leaderboard_info_t*)lboard)->value;
+   if (!gv_lbvalues_find(&gv_daily_values, lboard->id, scoreboard->submitted_score, &value))
+   {
+      value = ((const rc_client_leaderboard_info_t*)lboard)->value;
+      CHEEVOS_LOG(RCHEEVOS_TAG "[Game Vault] Daily Challenge: no sent run for leaderboard %u matches %s, value %d\n",
+            (unsigned)lboard->id, scoreboard->submitted_score, (int)value);
+   }
    snprintf(line, sizeof(line), "lb=%u\tvalue=%d\tshown=%s\tmd5=%s\tuser=%s\trank=%u\tof=%u\thardcore=%d\tgame=%u\n",
          (unsigned)lboard->id, (int)value, scoreboard->submitted_score, game->hash ? game->hash : "",
          user->username ? user->username : "", (unsigned)scoreboard->new_rank, (unsigned)scoreboard->num_entries,
