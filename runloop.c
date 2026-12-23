@@ -1508,6 +1508,16 @@ bool runloop_environment_cb(unsigned cmd, void *data)
                var->value = core_option_manager_get_val(
                      runloop_st->core_options, opt_idx);
 
+#if defined(WINAPI_FAMILY) && !defined(HAVE_VULKAN)
+            /* Game Vault: the 3DS core takes Vulkan when its settings say so, and also on "Auto" when the menu's own
+             * driver is Direct3D. There is no Vulkan here, so no 3DS game started for players who brought their own
+             * RetroArch settings (reports 12-21 and 12-23). Their file is not changed. */
+            if (     var->value
+                  && string_is_equal(var->key, "citra_graphics_api")
+                  && (string_is_equal(var->value, "Vulkan") || string_is_equal(var->value, "Auto")))
+               var->value = "OpenGL";
+#endif
+
             if (!var->value)
             {
                RARCH_ERR("[Environ] GET_VARIABLE: %s - %s.\n",
