@@ -428,6 +428,15 @@ extern "C" int uwp_core_in_folder(const char *path)
    return GvCoreInFolder(path).empty() ? 0 : 1;
 }
 
+/* cores the launcher does not read (over 256 MB): uwp/gv_bigcore.cpp */
+extern "C" int gv_bigcore_wanted(const wchar_t *path);
+extern "C" void *gv_bigcore_load(const wchar_t *path);
+extern "C" void *gv_bigcore_proc(void *lib, const char *name, int *found);
+extern "C" void RARCH_LOG_gv_bigcore(const char *line)
+{
+   RARCH_LOG("[Game Vault] %s\n", line);
+}
+
 /* dylib_load: the core with this file name in the cores folder, loaded from memory; null = not there (use the
  * package's) */
 extern "C" void *uwp_core_from_folder(const char *path)
@@ -439,7 +448,7 @@ extern "C" void *uwp_core_from_folder(const char *path)
    for (const char *p = path; *p; p++)
       if (*p == '\\' || *p == '/')
          name = p + 1;
-   void *lib = g_base->load_module_file(file.c_str());
+   void *lib = gv_bigcore_wanted(file.c_str()) ? gv_bigcore_load(file.c_str()) : g_base->load_module_file(file.c_str());
    RARCH_LOG("[Game Vault] Core %s from %ls: %s.\n", name, GvCoresFolder().c_str(),
          lib ? "loaded from memory" : "NOT loaded (the launcher's log says why), trying the package");
    return lib;
@@ -448,7 +457,9 @@ extern "C" void *uwp_core_from_folder(const char *path)
 /* dylib_proc: an export of a core from the folder; found = 0 when lib is not one of those */
 extern "C" void *uwp_core_from_folder_proc(void *lib, const char *proc, int *found)
 {
-   *found = 0;
+   void *big = gv_bigcore_proc(lib, proc, found);
+   if (*found)
+      return big;
    if (!g_base || g_base->size < sizeof(RetroArchBaseApi) || g_base->version < 3 || !g_base->module_export)
       return nullptr;
    void *p = g_base->module_export(lib, proc);
