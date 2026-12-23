@@ -53,6 +53,8 @@ Game Vault folder and launch link). Build with `build_gv.bat` (Visual Studio 202
 - **[RetroArch](https://www.retroarch.com)** and the libretro cores by libretro and contributors.
 - **[XboxEmulationHub](https://github.com/XboxEmulationHub)** for the Xbox build this is based on, SDL3-uwp and
   mesa-uwp.
+- **SternXD** for the work on SDL3-uwp and mesa-uwp, and the [Mesa](https://www.mesa3d.org) team (MIT).
+- Every core keeps its own authors and licence: the full list is on [gamevault.fyi/credits](https://gamevault.fyi/credits/).
 - Changes for Game Vault by **[Skitzelles](https://github.com/skitzellez)**, written with an AI assistant (Claude).
 
 GPL-3.0, like RetroArch. RetroArch's own README: [README-RetroArch.md](README-RetroArch.md).
