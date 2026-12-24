@@ -647,7 +647,7 @@ App::App() :
 extern "C" void uwp_redirect_file_apis_startup(void);
 extern "C" void RARCH_LOG_uwp_redirect(const char *what, unsigned count)
 {
-   RARCH_LOG("[UWP] File access through the broker (any USB drive): %s, %u imports.\n", what, count);
+   RARCH_LOG("[UWP] File access through the broker (any USB drive): %s, %u.\n", what, count);
 }
 
 void App::Initialize(CoreApplicationView const& applicationView)

@@ -116,6 +116,37 @@ static HANDLE MakeThenOpen(LPCWSTR name, DWORD access, DWORD share, DWORD dispos
    return h;
 }
 
+/* Game Vault (12-24): on some USB drives the Xbox refuses a core's open (fopen: "others may write too", error 5)
+ * while RetroArch's own open of the same file (CreateFile2, others may only read) works in the same second; right
+ * after a start a file can also be refused for a moment. A game file that is there and was only to be read is asked
+ * for again that way, for up to a second. */
+static HANDLE ReadAgain(LPCWSTR name, DWORD access, DWORD disposition)
+{
+   if (!name || disposition != OPEN_EXISTING || (access & ~(GENERIC_READ | FILE_READ_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE)))
+      return INVALID_HANDLE_VALUE;
+   WIN32_FILE_ATTRIBUTE_DATA there;
+   if (!GetFileAttributesExFromAppW(name, GetFileExInfoStandard, &there)
+         || (there.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))
+      return INVALID_HANDLE_VALUE;
+   for (int i = 0; i < 6; i++)
+   {
+      static const DWORD shares[] = { FILE_SHARE_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE };
+      for (DWORD share : shares)
+      {
+         HANDLE h = CreateFile2FromAppW(name, access, share, OPEN_EXISTING, NULL);
+         if (h != INVALID_HANDLE_VALUE)
+         {
+            RARCH_LOG_uwp_redirect(share == FILE_SHARE_READ ? "a refused game file opened, read only"
+                  : "a refused game file opened, shared", (unsigned)i);
+            return h;
+         }
+      }
+      Sleep(200);
+   }
+   RARCH_LOG_uwp_redirect("a game file stays refused, error", GetLastError());
+   return INVALID_HANDLE_VALUE;
+}
+
 HANDLE WINAPI CreateFileW_FromApp(LPCWSTR name, DWORD access, DWORD share, LPSECURITY_ATTRIBUTES sa,
       DWORD disposition, DWORD flags, HANDLE templ)
 {
@@ -130,6 +161,17 @@ HANDLE WINAPI CreateFileW_FromApp(LPCWSTR name, DWORD access, DWORD share, LPSEC
          return made;
       }
       SetLastError(ERROR_ACCESS_DENIED);
+   }
+   if (h == INVALID_HANDLE_VALUE && (GetLastError() == ERROR_ACCESS_DENIED || GetLastError() == ERROR_SHARING_VIOLATION))
+   {
+      DWORD err  = GetLastError();
+      HANDLE got = ReadAgain(name, access, disposition);
+      if (got != INVALID_HANDLE_VALUE)
+      {
+         Note(L"CreateFileW refused, opened the other way", name, err);
+         return got;
+      }
+      SetLastError(err);
    }
    if (h == INVALID_HANDLE_VALUE)
    {
