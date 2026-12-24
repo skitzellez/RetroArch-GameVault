@@ -86,7 +86,7 @@ Game Vault is one launcher plus emulators built to work with it. **Install [Game
 | [RPCS3 for Game Vault](https://github.com/skitzellez/RPCS3-GameVault) | PlayStation 3 | Xbox Series X&#124;S |
 | [Game Vault · PS Vita](https://github.com/skitzellez/Vita-GameVault) | PlayStation Vita (Vitox / Vita3K) | Xbox Series X&#124;S |
 | [Flycast for Game Vault](https://github.com/skitzellez/Flycast-GameVault) | Sega NAOMI, NAOMI 2 and Atomiswave arcade | Xbox Series X&#124;S |
-| [**RetroArch for Game Vault**](https://github.com/skitzellez/RetroArch-GameVault) 📍 *you are here* | PlayStation, Dreamcast, arcade, classic consoles and computers (80+ systems) | Xbox Series X&#124;S, Android |
+| [**RetroArch for Game Vault**](https://github.com/skitzellez/RetroArch-GameVault) 📍 *you are here* | PlayStation, Dreamcast, arcade, classic consoles and computers (180+ systems) | Xbox Series X&#124;S, Android |
 | [PPSSPP for Game Vault](https://github.com/skitzellez/PPSSPP-GameVault) | PSP | Xbox Series X&#124;S |
 | [Game Vault · Ymir](https://github.com/skitzellez/Ymir-GameVault) | Sega Saturn | Xbox Series X&#124;S |
 | [Game Vault · Azahar](https://github.com/skitzellez/Azahar-GameVault) | Nintendo 3DS | Xbox Series X&#124;S |
