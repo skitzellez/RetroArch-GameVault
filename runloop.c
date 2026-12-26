@@ -5035,7 +5035,8 @@ unsigned int retroarch_get_core_requested_rotation(void)
 */
 unsigned int retroarch_get_rotation(void)
 {
-   return config_get_ptr()->uints.video_rotation + runloop_state.system.rotation;
+   /* Game Vault's TATE turn comes on top and is never part of the settings (uwp/gv_play.inc) */
+   return (config_get_ptr()->uints.video_rotation + runloop_state.system.rotation + video_driver_gv_rotation) % 4;
 }
 
 static void retro_run_null(void) { } /* Stub function callback impl. */

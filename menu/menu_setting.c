@@ -9393,7 +9393,7 @@ static void general_write_handler(rarch_setting_t *setting)
 
                video_driver_set_rotation(
                      (*setting->value.target.unsigned_integer +
-                      sys_info->rotation) % 4);
+                      sys_info->rotation + video_driver_gv_rotation) % 4);
 
                /* Update Custom Aspect Ratio values */
                custom_vp->x         = 0;

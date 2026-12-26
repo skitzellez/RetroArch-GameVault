@@ -3015,6 +3015,9 @@ static void video_viewport_get_scaled_integer(
 
 float video_driver_gv_zoom = 1.0f;
 
+/* Game Vault: TATE, quarter turns on top of the player's Video Rotation (retroarch_get_rotation) */
+unsigned video_driver_gv_rotation = 0;
+
 void video_driver_update_viewport(
       struct video_viewport* vp, bool force_full, bool keep_aspect, bool y_down)
 {
