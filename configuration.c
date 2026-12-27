@@ -8660,6 +8660,12 @@ bool config_save_file(const char *path)
                const char *own = uwp_gamevault_cheevos_saved_string(array_settings[i].ident);
                if (own)
                   val = own;
+               /* Game Vault: a game that needs OpenGL (N64, 3DS) switches the driver for itself only. Leaving the
+                * app in the middle of one wrote "gl" here for good, and every other game lost its screen style
+                * (players' logs, 2026-12-27: 22 of 174 consoles) */
+               if (     video_state_get_ptr()->cached_driver_id[0]
+                     && string_is_equal(array_settings[i].ident, "video_driver"))
+                  val = video_state_get_ptr()->cached_driver_id;
 #endif
                config_set_string(conf,
                      array_settings[i].ident,

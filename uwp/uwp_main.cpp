@@ -46,6 +46,11 @@
 #include <iomanip>
 #include <chrono>
 #include <thread>
+#include <atomic>
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <mutex>
 
 #include "configuration.h"
 #include "paths.h"
@@ -83,6 +88,7 @@ extern "C" int uwp_cdrom_media_event(void);
 static void ResumeTick(void);
 static void ResumeForget(void);
 static void ResumeLeft(bool left);
+static void ResumeFlush(void);
 static void ControlsTick(void);
 static void TitleShotTick(void);
 static void GvRemoteTick(void);   /* gv_remote.inc: remote play */
@@ -780,6 +786,8 @@ void App::Uninitialize()
 #ifdef GV_A3_FEATURES   /* gamerdad-a3: screen style, seats, Kid mode (gv_play.inc) */
    if (!GvKeepResume())   /* Kid mode closed it: the game picks up there next time */
       ResumeForget();   /* quit the normal way: nothing to take the player back to */
+   else
+      ResumeFlush();
 #else
    ResumeForget();   /* quit the normal way: nothing to take the player back to */
 #endif
@@ -1092,11 +1100,57 @@ static std::string ResumeDir(void)
    return s_home + "\\resume";
 }
 
+/* The resume files are named, moved and deleted on a thread of their own, one job after another. On the game's
+ * thread these few calls held the game and its sound for 0.8 to 1.1 s at every save, so every 2 minutes, on a USB
+ * drive (players' logs, 2026-12-27: 2,202 such freezes in 30 days). */
+static std::mutex s_resume_lock;
+static std::condition_variable s_resume_wake, s_resume_idle;
+static std::deque<std::function<void()>> s_resume_jobs;
+static bool s_resume_busy;
+static std::atomic<int> s_resume_named{0};   /* the state "retroarch.txt" names now (1 to 3), 0 = none */
+
+static void ResumeJob(std::function<void()> job)
+{
+   static std::once_flag once;
+   std::call_once(once, [] {
+      std::thread([] {
+         std::unique_lock<std::mutex> l(s_resume_lock);
+         for (;;)
+         {
+            s_resume_wake.wait(l, [] { return !s_resume_jobs.empty(); });
+            std::function<void()> next = std::move(s_resume_jobs.front());
+            s_resume_jobs.pop_front();
+            s_resume_busy = true;
+            l.unlock();
+            next();
+            l.lock();
+            s_resume_busy = false;
+            if (s_resume_jobs.empty())
+               s_resume_idle.notify_all();
+         }
+      }).detach();
+   });
+   {
+      std::lock_guard<std::mutex> l(s_resume_lock);
+      s_resume_jobs.push_back(std::move(job));
+   }
+   s_resume_wake.notify_one();
+}
+
+/* what is still to be written is written first (3 s at most: a drive that no longer answers) */
+static void ResumeFlush(void)
+{
+   std::unique_lock<std::mutex> l(s_resume_lock);
+   s_resume_idle.wait_for(l, std::chrono::seconds(3), [] { return s_resume_jobs.empty() && !s_resume_busy; });
+}
+
 static void ResumeForget(void)
 {
    if (s_home.empty())
       return;
-   for (const char *name : { "\\retroarch.txt", "\\retroarch-1.state", "\\retroarch-2.state", "\\retroarch.left" })
+   ResumeFlush();
+   s_resume_named = 0;
+   for (const char *name : { "\\retroarch.txt", "\\retroarch-1.state", "\\retroarch-2.state", "\\retroarch-3.state", "\\retroarch.left" })
       DeleteFileFromAppW(winrt::to_hstring(ResumeDir() + name).c_str());
 }
 
@@ -1107,6 +1161,7 @@ static void ResumeLeft(bool left)
 {
    if (s_home.empty())
       return;
+   ResumeFlush();
    std::wstring file = winrt::to_hstring(ResumeDir() + "\\retroarch.left").c_str();
    if (!left)
    {
@@ -1126,7 +1181,8 @@ static void ResumeTick(void)
 {
    static std::string game;          /* the game the resume files are for */
    static ULONGLONG started = 0, saved = 0;
-   static int slot = 0;              /* the file being written (1 or 2), 0 = none */
+   static int slot = 0;              /* the file being written (1 to 3), 0 = none */
+   static bool refused[4] = {};      /* files this drive would not let be written: the third stands in */
    static bool told = false;
    if (s_home.empty())
       return;
@@ -1140,6 +1196,8 @@ static void ResumeTick(void)
        * would point Game Vault at a game left long ago */
       if (!game.empty() || (running && !s_resume_load))
          ResumeForget();
+      if (running)   /* here, while the game starts, and not at the first save in the middle of it */
+         CreateDirectoryFromAppW(winrt::to_hstring(ResumeDir()).c_str(), NULL);
       game    = running ? content : "";
       started = now;
       saved   = 0;
@@ -1156,7 +1214,11 @@ static void ResumeTick(void)
          size_t end = info.find_first_of("\r\n", at + want.size() - 1);
          state = info.substr(at + want.size() - 1, end == std::string::npos ? std::string::npos : end - (at + want.size() - 1));
       }
-      bool ours = state == ResumeDir() + "\\retroarch-1.state" || state == ResumeDir() + "\\retroarch-2.state";
+      s_resume_named = 0;
+      for (int i = 1; i <= 3; i++)
+         if (state == ResumeDir() + "\\retroarch-" + std::to_string(i) + ".state")
+            s_resume_named = i;
+      bool ours = s_resume_named != 0;
       if (ours && info.find("game=" + game + "\n") != std::string::npos && content_load_state(state.c_str(), false, false))
          RARCH_LOG("[Game Vault] Resume: back where the game was (%s).\n", state.c_str());
       else
@@ -1173,21 +1235,28 @@ static void ResumeTick(void)
       if (state != content_last_saved_state)
       {
          RARCH_LOG("[Game Vault] Resume: the save was not written; the last one stays.\n");
+         if (!refused[slot])   /* once more in 5 s, into another file */
+            saved = now - 115000;
+         refused[slot] = true;
          slot = 0;
          return;
       }
       std::string text  = "game=" + game + "\ncore=" + std::string(path_get(RARCH_PATH_CORE)) + "\nstate=" + state +
             "\nsaved=" + std::to_string((long long)time(NULL)) + "\n";
-      std::string info  = ResumeDir() + "\\retroarch.txt", part = info + ".new";
-      HANDLE h = CreateFile2FromAppW(winrt::to_hstring(part).c_str(), GENERIC_WRITE, 0, CREATE_ALWAYS, NULL);
-      if (h != INVALID_HANDLE_VALUE)
-      {
-         DWORD n;
-         WriteFile(h, text.data(), (DWORD)text.size(), &n, NULL);
+      ResumeJob([text, info = ResumeDir() + "\\retroarch.txt", which = slot] {
+         std::string part = info + ".new";
+         HANDLE h = CreateFile2FromAppW(winrt::to_hstring(part).c_str(), GENERIC_WRITE, 0, CREATE_ALWAYS, NULL);
+         if (h == INVALID_HANDLE_VALUE)
+            return;
+         DWORD n = 0;
+         bool whole = WriteFile(h, text.data(), (DWORD)text.size(), &n, NULL) && n == text.size();
          CloseHandle(h);
+         if (!whole)
+            return;
          DeleteFileFromAppW(winrt::to_hstring(info).c_str());
-         MoveFileFromAppW(winrt::to_hstring(part).c_str(), winrt::to_hstring(info).c_str());
-      }
+         if (MoveFileFromAppW(winrt::to_hstring(part).c_str(), winrt::to_hstring(info).c_str()))
+            s_resume_named = which;
+      });
       slot = 0;
    }
 #ifdef GV_A3_FEATURES   /* gamerdad-a3: screen style, seats, Kid mode (gv_play.inc) */
@@ -1232,10 +1301,13 @@ static void ResumeTick(void)
       }
       return;
    }
-   CreateDirectoryFromAppW(winrt::to_hstring(ResumeDir()).c_str(), NULL);
    /* the other file than the one retroarch.txt names now */
-   std::string info = ReadSmallFile(ResumeDir() + "\\retroarch.txt");
-   int next = info.find("retroarch-1.state") != std::string::npos ? 2 : 1;
+   int next = 0;
+   for (int i = 1; i <= 3 && !next; i++)
+      if (i != s_resume_named && !refused[i])
+         next = i;
+   if (!next)
+      next = s_resume_named == 1 ? 2 : 1;
    std::string state = ResumeDir() + "\\retroarch-" + std::to_string(next) + ".state";
    content_last_saved_state[0] = '\0';
    if (content_save_state_quiet(state.c_str()))
@@ -1313,23 +1385,25 @@ static void ControlsTick(void)
    if (text.empty())
       return;
    std::string dir = s_home + "\\controls";
-   CreateDirectoryFromAppW(winrt::to_hstring(dir).c_str(), NULL);
    std::string game = path_basename(content), core = path_basename(path_get(RARCH_PATH_CORE));
    if (game.rfind('.') != std::string::npos)
       game.resize(game.rfind('.'));
    if (core.rfind('.') != std::string::npos)
       core.resize(core.rfind('.'));
-   for (const std::string &file : { dir + "\\" + game + ".txt", dir + "\\core " + core + ".txt" })
-   {
-      if (core.empty() && file != dir + "\\" + game + ".txt")
-         continue;
-      HANDLE h = CreateFile2FromAppW(winrt::to_hstring(file).c_str(), GENERIC_WRITE, 0, CREATE_ALWAYS, NULL);
-      if (h == INVALID_HANDLE_VALUE)
-         continue;
-      DWORD n;
-      WriteFile(h, text.data(), (DWORD)text.size(), &n, NULL);
-      CloseHandle(h);
-   }
+   ResumeJob([dir, game, core, text] {   /* slow on a USB drive: not on the game's thread */
+      CreateDirectoryFromAppW(winrt::to_hstring(dir).c_str(), NULL);
+      for (const std::string &file : { dir + "\\" + game + ".txt", dir + "\\core " + core + ".txt" })
+      {
+         if (core.empty() && file != dir + "\\" + game + ".txt")
+            continue;
+         HANDLE h = CreateFile2FromAppW(winrt::to_hstring(file).c_str(), GENERIC_WRITE, 0, CREATE_ALWAYS, NULL);
+         if (h == INVALID_HANDLE_VALUE)
+            continue;
+         DWORD n;
+         WriteFile(h, text.data(), (DWORD)text.size(), &n, NULL);
+         CloseHandle(h);
+      }
+   });
    RARCH_LOG("[Game Vault] Controls written for %s.\n", game.c_str());
 }
 
@@ -1358,6 +1432,10 @@ static void TitleShotTick(void)
       started = now;
       held    = true;   /* a Start still held from Game Vault's own screen does not count */
       done    = false;
+      ResumeJob([dir = s_home + "\\box art"] {   /* not when Start is pressed: these calls hold the game */
+         CreateDirectoryFromAppW(winrt::to_hstring(dir).c_str(), NULL);
+         CreateDirectoryFromAppW(winrt::to_hstring(dir + "\\title screens").c_str(), NULL);
+      });
    }
    if (done || now - started > 5 * 60 * 1000)
       return;
@@ -1383,9 +1461,7 @@ static void TitleShotTick(void)
    std::string dir = s_home + "\\box art", name = path_basename(content);
    if (name.rfind('.') != std::string::npos)
       name.resize(name.rfind('.'));
-   CreateDirectoryFromAppW(winrt::to_hstring(dir).c_str(), NULL);
    dir += "\\title screens";
-   CreateDirectoryFromAppW(winrt::to_hstring(dir).c_str(), NULL);
    std::string base = dir + "\\" + name;
 #ifdef HAVE_SCREENSHOTS
    /* "savestate" style: silent, written as <base>.png */
@@ -1754,6 +1830,12 @@ static void HomeBeforeStart(std::vector<std::string> *args)
          text += "video_shader_dir = \"" + packaged + "\"\n";
          RARCH_LOG("[Game Vault] Shader library from the package: %s\n", packaged.c_str());
       }
+   }
+   /* OpenGL left in the settings by a game that needs it (see config_save_file): such games ask for it again */
+   if (CfgValue(cfg, "video_driver") == "gl")
+   {
+      text += "video_driver = \"d3d11\"\n";
+      RARCH_LOG("[Game Vault] Video driver back to d3d11 (OpenGL was left in the settings).\n");
    }
    /* Cheats (gv_cheats.inc): one press in Quick Menu > Cheats turns a cheat on, and the ones left on come back
     * at the next start */
@@ -2514,9 +2596,10 @@ extern "C" {
       *quit                   = App::GetInstance()->IsWindowClosed();
       if (is_xbox)
       {
-         settings_t* settings = config_get_ptr();
-         *width               = settings->uints.video_fullscreen_x  != 0 ? settings->uints.video_fullscreen_x : uwp_get_width();
-         *height              = settings->uints.video_fullscreen_y  != 0 ? settings->uints.video_fullscreen_y : uwp_get_height();
+         /* Game Vault: the size of the driver that draws now (see GvScreenMax); the settings hold the one of the
+          * driver RetroArch started with */
+         *width               = uwp_get_width();
+         *height              = uwp_get_height();
          return;
       }
 
@@ -2534,12 +2617,39 @@ extern "C" {
       return winrt::get_abi(CoreWindow::GetForCurrentThread());
    }
 
+   /* Game Vault: on a Series S with a 4K TV the console ran out of graphics memory ("Failed to create texture"),
+    * and then every game stopped for half a second again and again (players' logs, 2026-12-27: 8 of 10 such starts,
+    * 4 % of all others). The picture handed to the TV is 1440p at most there; the console makes it bigger.
+    * (testing) "gv-screen-max.txt" in LocalState: another limit, on any console. */
+   static int GvScreenMax(void)
+   {
+      static int most = [] {
+         GAMING_DEVICE_MODEL_INFORMATION info = {};
+         int limit = 0;
+         if (SUCCEEDED(GetGamingDeviceModelInformation(&info))
+               && (info.deviceId == GAMING_DEVICE_DEVICE_ID_XBOX_SERIES_S
+                || info.deviceId == GAMING_DEVICE_DEVICE_ID_XBOX_ONE
+                || info.deviceId == GAMING_DEVICE_DEVICE_ID_XBOX_ONE_S))
+            limit = 1440;
+         std::string test = ReadSmallFile(winrt::to_string(winrt::Windows::Storage::ApplicationData::Current().LocalFolder().Path())
+               + "\\gv-screen-max.txt");
+         if (atoi(test.c_str()) >= 480)
+            limit = atoi(test.c_str());
+         return limit;
+      }();
+      /* not OpenGL: Mesa takes the screen's own size, the picture would stand in a corner (seen 2026-12-27) */
+      const char *driver = config_get_ptr()->arrays.video_driver;
+      return !strcmp(driver, "d3d11") || !strcmp(driver, "d3d12") ? most : 0;
+   }
+
+   static int GvLimit(int size, int most) { return most && size > most ? most : size; }
+
    int current_height = -1;
 
    int uwp_get_height(void)
    {
        if (current_height != -1)
-           return current_height;
+           return GvLimit(current_height, GvScreenMax());
 
       /* This function must be performed within UI thread,
        * otherwise it will cause a crash in specific cases
@@ -2575,7 +2685,7 @@ extern "C" {
             corewindow.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
       }
       current_height = ret;
-      return ret;
+      return GvLimit(ret, GvScreenMax());
    }
 
    int current_width = -1;
@@ -2583,7 +2693,7 @@ extern "C" {
    int uwp_get_width(void)
    {
        if (current_width != -1)
-           return current_width;
+           return GvLimit(current_width, GvScreenMax() * 16 / 9);
 
       /* This function must be performed within UI thread,
        * otherwise it will cause a crash in specific cases
@@ -2619,7 +2729,7 @@ extern "C" {
             corewindow.Dispatcher().ProcessEvents(CoreProcessEventsOption::ProcessAllIfPresent);
       }
       current_width = returnValue;
-      return returnValue;
+      return GvLimit(returnValue, GvScreenMax() * 16 / 9);
    }
 
    float uwp_get_refresh_rate(void)

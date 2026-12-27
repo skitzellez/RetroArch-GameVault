@@ -4415,6 +4415,14 @@ bool video_driver_init_internal(bool *video_is_threaded, bool verbosity_enabled)
    {
       width  = settings->uints.video_fullscreen_x;
       height = settings->uints.video_fullscreen_y;
+#ifdef __WINRT__
+      /* Game Vault: the size of the driver that draws now (uwp_main.cpp, GvScreenMax) */
+      if (is_running_on_xbox())
+      {
+         width  = uwp_get_width();
+         height = uwp_get_height();
+      }
+#endif
    }
    else
    {
