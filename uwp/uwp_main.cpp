@@ -94,6 +94,8 @@ static void TitleShotTick(void);
 static void GvRemoteTick(void);   /* gv_remote.inc: remote play */
 static void GvRemoteStop(void);
 static void GvRemoteNote(const char *line);
+extern "C" int gv_game_lacks_files;   /* runloop.c: FinalBurn Neo shows a page about missing files, for good (57 starts on
+                                       * 20 consoles in 10 days, one player sat there for 24 minutes) */
 #ifdef GV_A3_FEATURES   /* gamerdad-a3: screen style, seats, Kid mode (gv_play.inc) */
 static void GvPlayTick(void);     /* gv_play.inc: screen style, seats, Kid mode */
 static void GvTrackTick(void);    /* gv_play.inc: Game Vault tracker (frame times into retroarch.log) */
@@ -739,12 +741,13 @@ void App::Run()
           * whole app, with no crash to see) is not this RetroArch's fault: "closed" until the game has run a few
           * seconds (GvPlayTick sets "running" again), so the base's rollback does not count it (12-10) */
          GvRunState("closed: a game was starting");
+         gv_game_lacks_files = 0;
          task_push_load_content_with_new_core_from_companion_ui(
                core.c_str(), content.c_str(), NULL, NULL, NULL, &content_info, NULL, NULL);
          /* A game that did not open left the player in an empty menu ("No Items", 26 consoles in 8 days). Back to Game
           * Vault, which reads the reason in the log and says it, or starts an arcade game in the next emulator.
           * (The load says "started" then too: RetroArch falls back to no core, retroarch_main_init.) */
-         if (!m_launchOnExit.empty() && retroarch_ctl(RARCH_CTL_IS_DUMMY_CORE, NULL))
+         if (!m_launchOnExit.empty() && (gv_game_lacks_files || retroarch_ctl(RARCH_CTL_IS_DUMMY_CORE, NULL)))
          {
             RARCH_LOG("[Game Vault] The game did not open: back to Game Vault.\n");
             break;

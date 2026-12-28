@@ -978,12 +978,23 @@ static bool dynamic_request_hw_context(enum retro_hw_context_type type,
    return true;
 }
 
+#ifdef __WINRT__
+/* Game Vault: FinalBurn Neo said that the arcade game lacks a file it cannot do without. It "starts" then and shows a
+ * page of its own about it, for good (uwp_main.cpp goes back to Game Vault instead) */
+int gv_game_lacks_files = 0;
+#endif
+
 static void libretro_log_cb(
       enum retro_log_level level,
       const char *fmt, ...)
 {
    va_list vp;
    unsigned libretro_log_level = config_get_ptr()->uints.libretro_log_level;
+
+#ifdef __WINRT__
+   if (level == RETRO_LOG_ERROR && fmt && strstr(fmt, "ROM at index") && strstr(fmt, "is required"))
+      gv_game_lacks_files++;
+#endif
 
    if ((unsigned)level < libretro_log_level)
       return;
