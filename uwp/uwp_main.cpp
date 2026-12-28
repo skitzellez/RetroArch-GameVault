@@ -741,6 +741,14 @@ void App::Run()
          GvRunState("closed: a game was starting");
          task_push_load_content_with_new_core_from_companion_ui(
                core.c_str(), content.c_str(), NULL, NULL, NULL, &content_info, NULL, NULL);
+         /* A game that did not open left the player in an empty menu ("No Items", 26 consoles in 8 days). Back to Game
+          * Vault, which reads the reason in the log and says it, or starts an arcade game in the next emulator.
+          * (The load says "started" then too: RetroArch falls back to no core, retroarch_main_init.) */
+         if (!m_launchOnExit.empty() && retroarch_ctl(RARCH_CTL_IS_DUMMY_CORE, NULL))
+         {
+            RARCH_LOG("[Game Vault] The game did not open: back to Game Vault.\n");
+            break;
+         }
       }
 
       task_queue_check();
