@@ -577,6 +577,28 @@ void core_option_manager_free_converted(
 
 /**************************************/
 /* Initialisation / De-Initialisation */
+/* Game Vault: a choice that needs Vulkan, which this build has not got. Some cores recover by themselves when it is
+ * chosen; the N64 core gives up, and no N64 game opened any more (ParaLLEl-RDP, reports 12-28). Such choices are left
+ * out of the list, so one already saved falls back to the core's default. ParaLLEl as the *RSP* is no Vulkan: it stays. */
+static bool core_option_manager_value_unusable(const char *key, const char *value)
+{
+#if defined(WINAPI_FAMILY) && !defined(HAVE_VULKAN)
+   size_t len;
+   if (!key || !value)
+      return false;
+   if (     string_is_equal_noncase(value, "vulkan")
+         || string_is_equal(value, "hardware_vk"))
+      return true;
+   if (strncmp(value, "parallel", 8) != 0)
+      return false;
+   len = strlen(key);
+   return   (len >= 10 && string_is_equal(key + len - 10, "rdp-plugin"))
+         || (len >= 9  && string_is_equal(key + len - 9,  "gfxplugin"));
+#else
+   return false;
+#endif
+}
+
 /**************************************/
 
 /* Generates a hash key for the specified string */
@@ -699,6 +721,23 @@ static bool core_option_manager_parse_variable(
 
    val_start          = desc_end + 2;
    option->vals       = string_split(val_start, "|");
+
+   /* Game Vault: without the choices that need Vulkan */
+   if (option->vals)
+   {
+      struct string_list *usable = string_list_new();
+      attr.i                     = 0;
+      for (i = 0; usable && i < option->vals->size; i++)
+         if (!core_option_manager_value_unusable(var->key, option->vals->elems[i].data))
+            string_list_append(usable, option->vals->elems[i].data, attr);
+      if (usable && usable->size > 0 && usable->size < option->vals->size)
+      {
+         string_list_free(option->vals);
+         option->vals            = usable;
+      }
+      else if (usable)
+         string_list_free(usable);
+   }
 
    if (!option->vals)
       goto error;
@@ -905,6 +944,7 @@ static bool core_option_manager_parse_option(
    struct config_entry_list
          *entry               = NULL;
    size_t num_vals            = 0;
+   size_t num_usable          = 0;
    struct core_option *option = (struct core_option*)&opt->opts[idx];
    const char *key            = option_def->key;
    const char *category_key   = option_def->category_key;
@@ -974,6 +1014,8 @@ static bool core_option_manager_parse_option(
    {
       if (!values[num_vals].value || !*values[num_vals].value)
          break;
+      if (!core_option_manager_value_unusable(key, values[num_vals].value))
+         num_usable++;
       num_vals++;
    }
 
@@ -996,8 +1038,12 @@ static bool core_option_manager_parse_option(
    for (i = 0; i < num_vals; i++)
    {
       const char *value       = values[i].value;
-      uint32_t *value_hash    = (uint32_t *)malloc(sizeof(uint32_t));
       const char *value_label = values[i].label;
+      uint32_t *value_hash;
+
+      if (num_usable && core_option_manager_value_unusable(key, value))
+         continue;
+      value_hash              = (uint32_t *)malloc(sizeof(uint32_t));
 
       /* Append value string
        * > We know that 'value' is always valid */
@@ -1023,8 +1069,8 @@ static bool core_option_manager_parse_option(
       {
          if (string_is_equal(option_def->default_value, value))
          {
-            option->default_index = i;
-            option->index         = i;
+            option->default_index = option->vals->size - 1;
+            option->index         = option->vals->size - 1;
          }
       }
    }
